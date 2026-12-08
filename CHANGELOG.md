@@ -25,6 +25,7 @@
 - Updates release acceptance for Worker v3-only while retaining artifact,
   SHA-256, clean-tree, and unchanged-HEAD checks. Expands no-hardware coverage
   and refreshes bilingual documentation and bundled Help.
+- Updates the Desktop Electron runtime from 43.3.0 to 43.9.0 to bug fixes.
 
 ## v3.1.2
 
