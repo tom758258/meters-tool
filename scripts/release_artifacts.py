@@ -43,7 +43,13 @@ def _hash(stream) -> str:
 
 
 def linked(path: Path) -> bool:
-    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+    try:
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    # Windows exposes junctions through lstat even before Python 3.12.
+    return (stat.S_ISLNK(info.st_mode)
+            or getattr(info, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1))
 
 
 def _exact_files(directory: Path, names: tuple[str, ...]) -> None:

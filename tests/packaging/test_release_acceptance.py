@@ -8,6 +8,7 @@ import sys
 import tarfile
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -141,7 +142,7 @@ def test_distribution_metadata_rejects_missing_declarations(source_repo, artifac
         tool.check_distribution_metadata(destination, "4.0.0")
 
 
-def test_source_version_and_output_guards(source_repo):
+def test_source_version_and_output_guards(source_repo, tmp_path_factory):
     root = source_repo
     assert tool.clean_head()
     assert tool.version_of() == "4.0.0"
@@ -158,10 +159,28 @@ def test_source_version_and_output_guards(source_repo):
         tool.output_path(root / ".." / "outside")
     with pytest.raises(RuntimeError):
         tool.new_run(root / "outside-tmp", "keysight-34461a")
+    link = root / ".tmp_tests"
+    assert tool.output_path(link / "run", link) == link / "run"
+    outside = tmp_path_factory.mktemp("release-outside")
+    if sys.platform == "win32":
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(outside)],
+                       check=True, capture_output=True)
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+    try:
+        with pytest.raises(RuntimeError, match="Linked output paths"):
+            tool.new_run(link / "acceptance", "keysight-34461a")
+        assert not list(outside.iterdir())
+    finally:
+        if sys.platform == "win32":
+            link.rmdir()
+        else:
+            link.unlink()
 
 
 @pytest.mark.parametrize("failure, cli_status, launcher_status", [
     (None, "passed", "passed"),
+    ("environment", "not_run", "not_run"),
     ("wheel", "passed", "passed"),
     ("cli_version", "failed", "not_run"),
     ("launcher", "not_run", "failed"),
@@ -182,6 +201,12 @@ def test_acceptance_report_and_staging(source_repo, monkeypatch, failure,
         def __call__(self, name, *args, **kwargs):
             calls.append(name)
             self.commands.append({"name": name, "exit_code": 0, "success": True})
+            if name == "uv_environment_check":
+                assert args == ("uv", "sync", "--check", "--locked", "--all-extras",
+                                "--python", sys.executable)
+                if failure == "environment":
+                    self.commands[-1].update(exit_code=1, success=False)
+                    raise RuntimeError("fixture environment not synchronized")
             if name == "live_cli_plan_only":
                 assert "-PlanOnly" in args and "-SkipPreflight" in args
             if name == "standalone_cli_version":
@@ -238,6 +263,9 @@ def test_acceptance_report_and_staging(source_repo, monkeypatch, failure,
         target, "34461A", "SIM::34461A",
     ))
     monkeypatch.setattr(tool, "Runner", FakeRunner)
+    monkeypatch.setattr(tool, "sys", SimpleNamespace(
+        prefix=str(root / ".venv"), executable=sys.executable, stderr=sys.stderr,
+    ))
     monkeypatch.setattr(tool, "build", fake_build)
     monkeypatch.setattr(tool, "select_evidence", select)
     monkeypatch.setattr(tool, "installed_smoke", install)
@@ -252,15 +280,17 @@ def test_acceptance_report_and_staging(source_repo, monkeypatch, failure,
     monkeypatch.setattr(runtime_smoke, "worker_smoke", worker)
     monkeypatch.setattr(runtime_smoke, "host_smoke", host)
     output = root / ".tmp_tests/acceptance"
+    mode = "Auto" if failure == "environment" else "Full"
     if failure:
         with pytest.raises(RuntimeError):
-            tool.acceptance(output, "keysight-34461a", None, None, "Full")
+            tool.acceptance(output, "keysight-34461a", None, None, mode)
     else:
-        tool.acceptance(output, "keysight-34461a", None, None, "Full")
+        tool.acceptance(output, "keysight-34461a", None, None, mode)
     report_path, = output.glob("*/*/report.json")
     report = json.loads(report_path.read_text(encoding="utf-8"))
-    assert calls.count("build") == 1
-    assert calls.count("pytest_no_hardware") == 1
+    assert calls.count("uv_environment_check") == 1
+    assert calls.count("build") == (0 if failure == "environment" else 1)
+    assert calls.count("pytest_no_hardware") == (0 if failure == "environment" else 1)
     assert report["schema_version"] == 1
     commit = tool.clean_head()
     destination = root / ".tmp_tests/staged"
@@ -268,7 +298,11 @@ def test_acceptance_report_and_staging(source_repo, monkeypatch, failure,
     assert report["launcher_self_test"] == launcher_status
     if failure:
         assert report["status"] == "failed"
-        assert report["failed_step"] == ("wheel-install" if failure == "wheel" else "release-layout")
+        expected_step = {"environment": "required-tools", "wheel": "wheel-install"}
+        assert report["failed_step"] == expected_step.get(failure, "release-layout")
+        if failure == "environment":
+            assert report["test_evidence"] is None
+            assert all(item["status"] == "NOT RUN" for item in report["steps"][2:])
         if failure in {"worker", "host"}:
             assert failure.title() in report["error"]
         assert report["steps"][-1]["status"] == "NOT RUN"

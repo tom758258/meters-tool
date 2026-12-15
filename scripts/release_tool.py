@@ -53,7 +53,9 @@ def output_path(value, base=None, *, allow_base=False):
         require(not linked(parent), "Linked output paths are not allowed")
         if parent == ROOT:
             break
-    require(path.resolve().is_relative_to(base.resolve()), "Output path escapes root")
+    resolved = path.resolve()
+    require(resolved.is_relative_to(base.resolve()) and resolved.is_relative_to(ROOT.resolve()),
+            "Output path escapes root")
     return path
 
 
@@ -380,6 +382,8 @@ def acceptance(output_root, target, requested, resource, mode):
 
     def tools():
         windows()
+        require(Path(sys.prefix).resolve() == (ROOT / ".venv").resolve(),
+                "Run release acceptance with the project .venv Python")
         for name, command in (
             ("git_version", ("git", "--version")),
             ("uv_version", ("uv", "--version")),
@@ -388,9 +392,15 @@ def acceptance(output_root, target, requested, resource, mode):
             ("npm_version", ("npm.cmd", "--version")),
             ("pyinstaller_version", (sys.executable, "-m", "PyInstaller", "--version")),
             ("tkinter_check", (sys.executable, "-c", "import tkinter")),
-            ("uv_lock_check", ("uv", "lock", "--check")),
         ):
             invoke(name, *command)
+        try:
+            invoke("uv_environment_check", "uv", "sync", "--check", "--locked",
+                   "--all-extras", "--python", sys.executable)
+        except RuntimeError:
+            print("Synchronize the project environment: "
+                  "uv sync --all-extras --locked --link-mode=copy", file=sys.stderr)
+            raise
 
     def tests():
         def full():
