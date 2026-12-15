@@ -347,7 +347,8 @@ timely draining may still capture all readings. If acquisition fills memory
 faster than it is drained, readings may be lost.</p>
 <h4 id="finite-and-infinite-acquisition">Finite and infinite acquisition</h4>
 <p><code>Infinite trigger count</code> keeps a Custom run active until Stop is requested or
-an error occurs. It requires the buffer overflow risk acknowledgement and
+an error occurs. It requires selecting <code>Allow buffer risk</code> to acknowledge the
+buffer overflow risk and
 enables overflow monitoring automatically. Monitoring is optional for finite
 Custom runs; <code>Monitor overflow</code> observes overflow, and <code>Stop on overflow</code> enables
 monitoring and stops when overflow is detected. Monitoring cannot recover lost
@@ -769,8 +770,14 @@ fail unless the connected instrument reports 34460A or 34461A.</p>
 <code>Expected model</code> to Auto-detect. This means the connected instrument IDN clearly
 matched a supported model different from the required WebUI model.</p>
 <h3 id="start-is-blocked">Start is blocked</h3>
-<p>Make sure <code>VISA resource</code> is filled in and highlighted settings have valid
-values. The Status log shows the setting that needs attention.</p>
+<p>If <code>Start</code> or <code>Preview plan</code> is blocked, check the selected <code>Execution mode</code>:</p>
+<ul>
+<li><code>Real</code>: Make sure <code>VISA resource</code> is filled in.</li>
+<li><code>Simulate</code>: Make sure a <code>Simulation model</code> is selected. No VISA resource is required.</li>
+<li><code>Dry-run</code>: Make sure a <code>Planning model</code> is selected and use <code>Preview plan</code>. No VISA resource is required.</li>
+</ul>
+<p>For all modes, make sure highlighted settings have valid values. The Status log
+shows the setting that needs attention.</p>
 <h3 id="open-csv-is-disabled">Open CSV is disabled</h3>
 <p><code>Open CSV</code> is disabled until a CSV-enabled run stops and a completed CSV path is
 available. It also stays disabled while a run is active or when <code>CSV output</code>

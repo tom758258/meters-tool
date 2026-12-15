@@ -273,7 +273,8 @@ faster than it is drained, readings may be lost.
 #### Finite and infinite acquisition
 
 `Infinite trigger count` keeps a Custom run active until Stop is requested or
-an error occurs. It requires the buffer overflow risk acknowledgement and
+an error occurs. It requires selecting `Allow buffer risk` to acknowledge the
+buffer overflow risk and
 enables overflow monitoring automatically. Monitoring is optional for finite
 Custom runs; `Monitor overflow` observes overflow, and `Stop on overflow` enables
 monitoring and stops when overflow is detected. Monitoring cannot recover lost
@@ -529,8 +530,14 @@ matched a supported model different from the required WebUI model.
 
 ### Start is blocked
 
-Make sure `VISA resource` is filled in and highlighted settings have valid
-values. The Status log shows the setting that needs attention.
+If `Start` or `Preview plan` is blocked, check the selected `Execution mode`:
+
+- `Real`: Make sure `VISA resource` is filled in.
+- `Simulate`: Make sure a `Simulation model` is selected. No VISA resource is required.
+- `Dry-run`: Make sure a `Planning model` is selected and use `Preview plan`. No VISA resource is required.
+
+For all modes, make sure highlighted settings have valid values. The Status log
+shows the setting that needs attention.
 
 ### Open CSV is disabled
 
