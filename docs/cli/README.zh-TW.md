@@ -721,7 +721,7 @@ Manifest schema 維持 `2`。獨立 CLI 單次回應 JSON 與 dry-run 預覽維�
 | 選項 | 是否必要 | 預設值 | 說明 |
 | --- | --- | --- | --- |
 | `--dry-run` | 否 | 關閉 | 驗證引數並列印規劃的量測、SCPI、讀取路徑和清除合約，而不開啟 VISA、寫入 CSV 或啟動 HTTP 伺服器。 |
-| `--simulate` | 否 | 關閉 | 針對確定的模擬儀器後端執行，而不開啟實機 VISA 工作階段。非 Streaming 的 Simple 模擬必須指定有限的 `--max-samples`。使用 `--simulate --streaming --json` 時，Simple 模式可省略筆數且不會套用隱藏上限，也可指定筆數以自然結束。無限 Streaming 必須由使用者或 Orchestrator 安排既有 Stop。 |
+| `--simulate` | 否 | 關閉 | 針對確定的模擬儀器後端執行，而不開啟實機 VISA 工作階段。無論是否使用 `--streaming`，Simple 模擬皆可省略 `--max-samples` 且不會套用隱藏上限，也可指定筆數以自然結束。無限模擬必須由使用者或 Orchestrator 安排既有 Stop。 |
 
 
 `--measurement` 預設為 `current-dc`，因此現有的電流量測記錄指令不需要特別指定。新指令應偏好使用 `--range`；`--current-range` 繼續適用於現有的 DC 電流腳本。對於 `current-ac`、`voltage-dc`、`voltage-dc-ratio`、`voltage-ac`、`frequency`、`period`、`resistance-2w` 和 `resistance-4w` 請使用 `--range`；`--current-range` 在這些量測下會被拒絕。

@@ -77,9 +77,9 @@ because an earlier Active event was received.
 Use `--simulate --streaming --json` with a simulator resource such as
 `SIM::34461A`. Simple modes may omit `--max-samples` and run until the existing
 `stop --port PORT --json` command or `POST /stop`; an explicit finite count
-still ends naturally. Without `--streaming`, Simple simulation requires
-`--max-samples`. WebUI/Desktop keep their existing non-streaming, finite Simple
-simulation. No hidden sample limit is substituted for an omitted count.
+still ends naturally. The same rule applies without `--streaming`, including
+WebUI/Desktop simulation. No hidden sample limit is substituted for an omitted
+count.
 
 Software modes still need software triggers (or the existing Simple Software
 Timer). Immediate modes acquire automatically. External modes on supported

@@ -123,6 +123,42 @@ class WebUiRunLifecycleApiTests(unittest.TestCase):
         self.assertTrue(updated["final_drain_complete"])
         self.assertEqual("unknown", updated["data_integrity"])
 
+    def test_simple_simulation_without_max_samples_captures_until_stop(self):
+        client = make_api_client_with_manager(WebRunManager())
+        started = client.post(
+            "/api/runs",
+            json={
+                "resource": "SIM::34461A",
+                "instrument_model": "34461A",
+                "simulate": True,
+                "trigger_mode": "software",
+                "max_samples": None,
+                "csv_enabled": False,
+            },
+        )
+        self.assertEqual(200, started.status_code)
+        try:
+            self.assertTrue(started.json()["active"])
+            triggered = client.post("/api/runs/current/command", json={"metadata": {}})
+            self.assertEqual(202, triggered.status_code)
+            deadline = time.monotonic() + 5.0
+            status = client.get("/api/runs/current").json()
+            while status["captured"] < 1 and status["active"] and time.monotonic() < deadline:
+                time.sleep(0.02)
+                status = client.get("/api/runs/current").json()
+            self.assertEqual(1, status["captured"])
+            self.assertTrue(status["active"])
+        finally:
+            stopped = client.post("/api/runs/current/stop")
+            final = wait_until_inactive(client, timeout_s=5.0)
+        self.assertEqual(202, stopped.status_code)
+        self.assertFalse(final["active"])
+        self.assertEqual("stopped", final["state"])
+        self.assertEqual(1, final["captured"])
+        self.assertEqual(0, final["errors"])
+        self.assertIsNone(final["fatal_error"])
+        self.assertEqual("stop_requested", final["stop_reason"])
+
     def test_run_start_rejects_second_active_run_and_stop_releases_it(self):
         client, csv_path = make_api_client(self)
         request = {
