@@ -195,6 +195,7 @@ Port，等待 WebUI ready 後，再以實際成功 bind 的 Port 開啟瀏覽器
 </table>
 <ul>
 <li>模擬：必須在 <code>Simulation model</code>（模擬型號）選擇 34460A 或 34461A。</li>
+<li>Simple 模擬：<code>Max samples</code>（最大取樣數）留白時持續執行直到 Stop（停止）；輸入筆數則在取得該筆數後自然結束。不會套用隱藏的取樣上限。</li>
 <li>Dry-run：必須在 <code>Planning model</code>（規劃型號）選擇型號。<code>Start</code>（開始）按鈕會改為 <code>Preview plan</code>（預覽計畫），規劃結果顯示於狀態詳細資料；預覽會清除前次作業留在畫面上的取樣。</li>
 </ul>
 <p>執行模式僅存在於目前頁面；開始或預覽處理中，以及執行期間，皆不可切換。重新載入頁面會回到實機模式。模擬與 Dry-run 適合無硬體檢查，但不能作為實機驗證證據。</p>

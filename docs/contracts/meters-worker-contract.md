@@ -53,11 +53,10 @@ HTTP control server, start the acquisition worker, or write to the instrument.
 `start-trigger-record --simulate` runs the normal acquisition engine against
 the deterministic simulator. It starts the local HTTP control server and emits
 normal runtime output. Without `--streaming`, CSV is written by default and
-may be disabled with `--no-csv`. Simple simulate modes require `--max-samples`
-unless `--streaming` is selected. Simple Streaming simulation may omit it and
-continue until an existing Stop; an explicit `--max-samples N` still ends
-naturally after N readings. There is no implicit sample cap. This opt-in does
-not change WebUI/Desktop's non-streaming, finite Simple simulation.
+may be disabled with `--no-csv`. Simple simulation may omit `--max-samples`
+with or without `--streaming` and continue until an existing Stop or error.
+An explicit `--max-samples N` still ends naturally after N readings. There is
+no implicit sample cap. WebUI/Desktop use the same rule without Streaming.
 
 On profiles supporting External, `external` and `external-custom` simulation
 automatically generate virtual external triggers at an internal fixed cadence.
@@ -187,8 +186,8 @@ Use this order for agent-controlled runs:
 1. Run `start-trigger-record --dry-run --status-format jsonl` and validate the
    single `dry_run` object. Dry-run has no `run_id` and emits no `ready` event.
 2. Run the same acquisition shape with `--simulate --status-format jsonl` and a
-   finite bound such as `--max-samples`, or opt in to `--streaming` and arrange
-   a bounded Stop for infinite simulation.
+   finite bound such as `--max-samples`, or omit the count in Simple modes and
+   arrange a bounded Stop. Streaming remains optional.
 3. Start live `start-trigger-record` with an explicit `--resource`. Live
    wrappers must not scan for resources or guess a VISA address.
 4. Wait for either the JSONL `ready` event or

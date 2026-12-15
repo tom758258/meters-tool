@@ -53,10 +53,11 @@ starting acquisition or performing live VISA I/O. Supply `--model 34460A` or
 
 Use `--simulate` with a deterministic simulator resource such as
 `SIM::34461A` to exercise the acquisition workflow without real hardware.
-Simple simulation requires `--max-samples` unless `--streaming --json` is
-selected. With Streaming, omit the count to continue until Stop, or specify it
-to end naturally after that many readings. There is no hidden sample cap.
-Arrange a bounded Stop when trying an infinite run.
+Simple simulation may omit `--max-samples` with or without `--streaming` to
+continue until Stop, or specify it to end naturally after that many readings.
+There is no hidden sample cap. Arrange a bounded Stop when trying an infinite
+run. Use Ctrl+C interactively or the existing Stop command; consume stdout
+continuously for automated runs.
 
 External simulation automatically generates virtual triggers at an internal
 cadence after arming; no manual trigger injection or interval setting is needed.
@@ -64,7 +65,8 @@ External Custom generates `sample_count` readings per virtual trigger. Finite
 runs plan `trigger_count` triggers; infinite runs continue until Stop
 and still require `--allow-buffer-overflow-risk`. Reading-memory limits and
 overflow monitoring still apply. Simulation does not validate real External
-trigger edge timing. WebUI/Desktop retain non-streaming, finite Simple simulation.
+trigger edge timing. WebUI/Desktop follow the same Simple simulation count
+rule without Streaming.
 
 For example:
 

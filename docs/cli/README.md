@@ -867,7 +867,7 @@ after that many successful timed samples.
 | Option | Required | Default | Description |
 | --- | --- | --- | --- |
 | `--dry-run` | No | Off | Validate arguments and print the planned measurement, SCPI, read path, and cleanup contract without opening VISA, writing CSV, or starting the HTTP server. |
-| `--simulate` | No | Off | Run against a deterministic simulated instrument backend instead of opening a real VISA session. Non-streaming Simple simulation requires finite `--max-samples`. With `--simulate --streaming --json`, Simple modes may omit it to run without a hidden sample cap, or specify it to finish naturally. For infinite Streaming, the user or Orchestrator must arrange the existing Stop. |
+| `--simulate` | No | Off | Run against a deterministic simulated instrument backend instead of opening a real VISA session. Simple simulation may omit `--max-samples` with or without `--streaming` to run without a hidden sample cap, or specify it to finish naturally. For infinite simulation, the user or Orchestrator must arrange the existing Stop. |
 
 
 `--measurement` defaults to `current-dc`, so existing current logging commands do

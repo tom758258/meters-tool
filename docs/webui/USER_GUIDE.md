@@ -153,6 +153,7 @@ Open `Device options` and choose one `Execution mode`:
 | `Dry-run` | Validate and display a plan without acquisition. | No active run, real VISA I/O or Live data samples. |
 
 - Simulate requires selecting 34460A or 34461A under `Simulation model`.
+- In Simple simulation, leave `Max samples` blank to run until Stop, or enter a count to end naturally after that many readings. No hidden sample cap is applied.
 - Dry-run requires a `Planning model`. `Start` changes to `Preview plan`; the plan appears in Status details. Previewing clears samples left on screen by an earlier run.
 
 Execution mode is page-local and cannot be changed while a Start or Preview request is pending or a run is active. Reloading always returns to Real. Simulation and dry-run are useful no-hardware checks, not live-hardware validation evidence.

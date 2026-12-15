@@ -587,7 +587,7 @@ class CoreValidationTests(unittest.TestCase):
             "--allow-buffer-overflow-risk requires a custom trigger mode",
         )
 
-    def test_timer_interval_and_simulate_are_limited_to_supported_simple_modes(self):
+    def test_simple_modes_allow_optional_max_samples_with_or_without_streaming(self):
         args = make_start_request(timer_interval_s=1.0)
         self.assertEqual("software", resolve_trigger_mode(args))
         self.assert_valid(args)
@@ -606,10 +606,7 @@ class CoreValidationTests(unittest.TestCase):
                             request = make_start_request(
                                 trigger_mode=mode, simulate=simulate, max_samples=max_samples,
                             )
-                            if simulate and not streaming and max_samples is None:
-                                self.assert_invalid(request, "--simulate requires --max-samples")
-                            else:
-                                validate_start_request(request, mode, streaming=streaming)
+                            validate_start_request(request, mode, streaming=streaming)
 
     def test_buffer_drain_size_and_overflow_risk(self):
         self.assert_valid(

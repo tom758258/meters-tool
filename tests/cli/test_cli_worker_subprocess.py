@@ -11,6 +11,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+import pytest
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOTS = [
@@ -71,7 +73,8 @@ def read_event_until(lines: queue.Queue[str], event_name: str, timeout_s: float 
     raise AssertionError(f"timed out waiting for {event_name}; last line: {last_line!r}")
 
 
-def test_piped_jsonl_ready_is_visible_before_worker_exit():
+@pytest.mark.parametrize("mode", ["software", "immediate"])
+def test_piped_jsonl_unbounded_simulation_stops_on_request(mode):
     env = subprocess_env()
     env.pop("PYTHONUNBUFFERED", None)
     process = subprocess.Popen(
@@ -86,9 +89,7 @@ def test_piped_jsonl_ready_is_visible_before_worker_exit():
             "--measurement",
             "voltage-dc",
             "--trigger-mode",
-            "software",
-            "--max-samples",
-            "2",
+            mode,
             "--status-format",
             "jsonl",
             "--sw-trigger-port",
@@ -113,9 +114,30 @@ def test_piped_jsonl_ready_is_visible_before_worker_exit():
         for key in ("status_url", "command_url", "stop_url"):
             assert ready[key]
 
+        if mode == "software":
+            trigger = run_client("send-command", "--port", str(ready["port"]), "--json")
+            assert trigger.returncode == 0, trigger.stderr + trigger.stdout
+            assert json.loads(trigger.stdout)["status"] == "accepted"
+
+        target = 1 if mode == "software" else 1001
+        deadline = time.monotonic() + 15.0
+        for _ in range(target):
+            sample = read_event_until(
+                lines, "sample", timeout_s=max(0.0, deadline - time.monotonic())
+            )
+        assert sample["run_id"] == ready["run_id"]
+        assert sample["captured"] >= target
+        assert process.poll() is None
+
         request = urllib.request.Request(ready["stop_url"], method="POST")
         with urllib.request.urlopen(request, timeout=5) as response:
             assert response.status == 202
+        summary = read_event_until(lines, "summary")
+        assert summary["run_id"] == ready["run_id"]
+        assert summary["captured"] >= target
+        assert summary["errors"] == 0
+        assert summary["ok"] is True
+        assert summary["stop_reason"] == "stop_requested"
         assert process.wait(timeout=10) == 0
     finally:
         if process.poll() is None:
@@ -188,6 +210,7 @@ def test_simulator_worker_subprocess_control_plane(tmp_path: Path):
         assert summary["captured"] == 1
         assert summary["errors"] == 0
         assert summary["ok"] is True
+        assert summary["stop_reason"] == "max_samples_reached"
         assert process.wait(timeout=10) == 0
     finally:
         if process.poll() is None:
