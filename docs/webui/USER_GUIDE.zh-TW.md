@@ -61,7 +61,7 @@ Port，等待 WebUI ready 後，再以實際成功 bind 的 Port 開啟瀏覽器
 執行的 Meters Tool WebUI 會被視為 Port 擁有者，不會被重用。
 
 正常啟動期間不需要連接埠（Port）視窗或開始（Start）操作。啟動後會顯示一個包含實際 URL
-與結束啟動器（`Quit`）的小視窗。使用完畢時請按結束啟動器（`Quit`），讓作用中 run 的清理完成後再
+與結束啟動器（`Quit`）的小視窗。使用完畢時請按 `Quit`，讓作用中 run 的清理完成後再
 關閉本機伺服器。
 
 只有全部自動候選都無法使用時，才會顯示完整 Port 視窗。候選無法使用是指該 Port
@@ -154,6 +154,8 @@ WebUI 與 Desktop 共用同一套本機擷取介面。主要區域如下：
 
 一次只能執行一個作業。啟動新作業將會清除畫面上前次作業的最近樣本。
 
+<a id="讀取-scpi-error-queue" name="讀取-scpi-error-queue"></a>
+
 ## 讀取 SCPI 錯誤佇列（SCPI Error Queue）
 
 1. 實機查詢時，請先選取或輸入 VISA 資源（VISA resource）。
@@ -203,19 +205,21 @@ SW 佇列上限（SW queue max）則限制排隊等待處理的觸發工作。�
 可用中繼資料標示 DUT、批次或測試步驟。它是觸發的中繼資料，不是儀器
 指令，也不是可執行腳本。
 
+<a id="custom-buffered-觸發控制項" name="custom-buffered-觸發控制項"></a>
+
 ### 自訂 / 緩衝區觸發控制項（Custom / Buffered Trigger Controls）
 
 選擇任何自訂（Custom）觸發模式後，畫面會顯示觸發次數（Trigger count）、
 取樣數（Sample count）、緩衝區排空大小（Buffer drain size）與允許緩衝區風險（Allow buffer risk）。
 
-觸發次數（Trigger count）是自訂序列中的儀器觸發事件數量；
-取樣數（Sample count）是每次觸發取得的讀值數量。因此預期讀值總數為：
+觸發次數是自訂序列中的儀器觸發事件數量；
+取樣數是每次觸發取得的讀值數量。因此預期讀值總數為：
 
 ```text
 trigger count x sample count
 ```
 
-例如，觸發次數（Trigger count）為 `10`、取樣數（Sample count）為 `100` 時，預期為 1000 筆讀值。
+例如，觸發次數為 `10`、取樣數為 `100` 時，預期為 1000 筆讀值。
 
 緩衝區排空大小（Buffer drain size）控制每次從儀器讀值記憶體取回多少筆緩衝區讀值。
 除非測試程序需要特定排空大小，否則保持預設值。
@@ -234,7 +238,7 @@ trigger count x sample count
 #### 有限與無限採集
 
 無限觸發次數（Infinite trigger count）會讓自訂採集持續執行，直到要求停止或發生錯誤，
-必須勾選接受緩衝區溢位風險，並自動啟用溢位監測。有限自訂採集不強制啟用監測；
+必須勾選允許緩衝區風險（Allow buffer risk），並自動啟用溢位監測。有限自訂採集不強制啟用監測；
 監測緩衝區溢位（Monitor overflow）可觀察溢位，溢位時停止（Stop on overflow）則啟用監測並在偵測到溢位時停止。
 監測不能恢復遺失的讀值。狀態面板會在執行中及停止後顯示
 監測、溢位、最後排空與資料完整性狀態。使用 CSV 前請先檢查這些欄位。
@@ -317,7 +321,7 @@ WebUI 會在啟動作業前檢查各項設定。如果開始（Start）被封鎖
 | 設定 | 說明 |
 | --- | --- |
 | CSV 輸出（CSV output）、CSV 路徑（CSV path） | 預設為勾選。啟用時，CSV 路徑是讀值寫入的位置。請使用選取（Select）選擇資料夾並讓 WebUI 產生帶有時間戳記的檔案名稱，或在點擊開始（Start）前手動輸入特定的檔案路徑。 |
-| 最大取樣數（Max samples） | 此欄位用來控制作業可以持續多久。在檢查接線、量測類型與觸發行為時，請為新的設定設定次數上限（bounded）。 |
+| 最大取樣數（Max samples） | 此欄位用來控制作業可以持續多久。在檢查接線、量測類型與觸發行為時，請為新設定指定取樣數上限（bounded）。 |
 
 ### 量測設定
 
@@ -351,9 +355,11 @@ WebUI 會在啟動作業前檢查各項設定。如果開始（Start）被封鎖
 | 設定 | 說明 |
 | --- | --- |
 | 觸發模式（Trigger mode） | 控制取樣的時間點。前面的「選擇觸發模式」章節說明了一般與自訂工作流程，以及各模式會顯示的設定欄位。 |
-| HW 延遲 s（HW delay s） | 在實機（Real）模式中，HW 延遲 s在外部觸發後會等待一段時間才進行量測。除非外部設定需要延遲，否則請保持不變。 |
+| HW 延遲 s（HW delay s） | 在實機（Real）模式中，此欄位設定外部觸發後、量測前的等待時間。除非外部設定需要延遲，否則請保持不變。 |
 | 觸發逾時 ms（Trigger timeout ms） | 控制觸發工作流程在進入保護性逾時路徑前的等待時間。只有在量測設定刻意要等待更長時間時，才調高此值。 |
 | HW 斜率（HW slope） | 在實機（Real）模式中，HW 斜率用於選擇實體觸發的邊緣（edge）。請與連接到儀器的訊號源保持一致。 |
+
+<a id="即時資料圖表縮放-live-data-chart-scale" name="即時資料圖表縮放-live-data-chart-scale"></a>
 
 ## 即時資料圖表縮放（Live Data Chart Scale）
 
@@ -380,7 +386,7 @@ WebUI 會在啟動作業前檢查各項設定。如果開始（Start）被封鎖
 - 自動偏差不是絕對 Y 軸圖表。
 - 自動絕對值可能因極端值重新縮放，使微小變化看起來較平坦。
 - 手動跨度使用原始單位（`V`、`A`、`Ohm`、`Hz`、`s`）的固定正數跨度；例如電壓的 `0.01` 代表 `0.01 V`，而非 `0.01 mV`。
-- 量程步進僅在關閉自動量程（Auto range）且已選取手動量程（Range）時可用。WebUI 不知道儀器自動選取的硬體量程，因此此模式不會顯示該量程。
+- 量程步進僅在關閉自動量程（Auto range），並在量程（Range）選擇手動量程時可用。WebUI 不知道儀器自動選取的硬體量程，因此此模式不會顯示該量程。
 
 **注意：** 手動跨度會將超出基準值加減指定跨度的數值裁切至圖表邊界；量程步進也可能裁切超出對應邊界的值。手動跨度不另顯示裁切指示。請檢查記錄的數值，而非從圖表推斷量測限制。
 
@@ -449,6 +455,8 @@ WebUI，也會採用相同行為，因為不同儀器可能需要不同的 WebUI
 若 100 個自動候選全部用完，請在 fallback 視窗輸入其他合法 Port；每次手動重試只
 會嘗試該 Port。
 
+<a id="scan-device-找不到任何裝置" name="scan-device-找不到任何裝置"></a>
+
 ### 掃描裝置（Scan Device）找不到任何裝置
 
 若掃描裝置（Scan Device）找不到裝置，請檢查：
@@ -460,17 +468,31 @@ WebUI，也會採用相同行為，因為不同儀器可能需要不同的 WebUI
 
 您仍然可以手動輸入已知的 VISA 資源。
 
+<a id="scan-device-無法推斷型號" name="scan-device-無法推斷型號"></a>
+
 ### 掃描裝置（Scan Device）無法推斷型號
 
 若掃描裝置（Scan Device）無法辨識型號，將預期型號（Expected model）保持在自動偵測（Auto-detect）並點擊開始（Start）；後端會執行新的 IDN preflight。只有當您希望在連接的儀器不回報 34460A 或 34461A 時就使開始失敗，才強制要求型號。
+
+<a id="start-顯示選取的型號與-idn-不符" name="start-顯示選取的型號與-idn-不符"></a>
 
 ### 開始（Start）時顯示選取的型號與 IDN 不符
 
 若開始（Start）回報型號不符，從裝置選項（Device options）選擇訊息中命名的型號，或將預期型號（Expected model）設回自動偵測（Auto-detect）。這表示連接的儀器 IDN 明確匹配了與 WebUI 要求不同的支援型號。
 
+<a id="start-被封鎖" name="start-被封鎖"></a>
+
 ### 開始（Start）按鈕無法操作
 
-若開始（Start）無法操作，請確保已填寫 VISA 資源（VISA resource），且反白顯示的設定皆具有有效值。狀態日誌會顯示需要注意的設定。
+若開始（Start）或預覽計畫（Preview plan）無法操作，請依執行模式（Execution mode）檢查：
+
+- 實機（Real）：確認已填寫 VISA 資源（VISA resource）。
+- 模擬（Simulate）：確認已選擇模擬型號（Simulation model）。不需要 VISA 資源。
+- 無硬體預覽（Dry-run）：確認已選擇規劃型號（Planning model），並使用預覽計畫（Preview plan）按鈕。不需要 VISA 資源。
+
+所有模式皆須確認反白顯示的設定具有有效值。狀態日誌會顯示需要注意的設定。
+
+<a id="open-csv-按鈕被停用" name="open-csv-按鈕被停用"></a>
 
 ### 開啟 CSV（Open CSV）按鈕被停用
 
