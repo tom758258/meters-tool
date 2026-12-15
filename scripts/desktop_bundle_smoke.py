@@ -139,7 +139,7 @@ def worker_smoke(cli, work, model, resource, invoke, env):
 def host_smoke(host, work, model, resource, env):
     with process_events([host], work, "host", env) as (process, event):
         url = local_url(event("ready")["url"]).rstrip("/")
-        require(request(url + "/api/capabilities")["app"]["name"] == "meters-tool",
+        require(request(url + "/api/capabilities")["app"]["name"] == "meters-tool-webui",
                 "Desktop Host capabilities")
         require(bool(request(url + "/", raw=True)), "Desktop Host static resources")
         path = work / "host-simulator.csv"
