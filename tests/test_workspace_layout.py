@@ -31,6 +31,7 @@ TRADITIONAL_MARKDOWN_PATHS = (
     "docs/cli/USER_GUIDE.zh-TW.md",
     "docs/core/README.zh-TW.md",
     "docs/core/supported-models.zh-TW.md",
+    "docs/documentation-style.zh-TW.md",
     "docs/webui/README.zh-TW.md",
     "docs/webui/USER_GUIDE.zh-TW.md",
 )

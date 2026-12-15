@@ -1,5 +1,14 @@
 # Meters Tool CLI
 
+## 快速導覽
+
+- [CLI 驗證腳本](#cli-驗證腳本)
+- [指令參考](#指令參考)
+- [start-trigger-record 選項](#start-trigger-record-選項)
+- [範例](#範例)
+- [CSV 輸出](#csv-輸出)
+- [疑難排解](#疑難排解)
+
 ## 文件集
 
 - [CLI 使用者指南](USER_GUIDE.zh-TW.md) - 操作人員工作流程與常見設定指引。
@@ -339,6 +348,8 @@ VISA 的情況下檢查計畫。案例明確指定 CSV 輸出，以沿用 JSONL�
 有限／無限 External Custom。Custom Streaming 案例只開啟監測；此 Suite
 不刻意造成溢位，也不重跑完整量測矩陣。
 
+##### 事件順序與觸發准入
+
 Harness 在 Worker 執行期間讀取 JSONL。Ready 不等於 Active。首次 Software
 Trigger 及 External Trigger 提示，都必須先觀察到 Active，並取得具有相同
 Run ID、未回報已知失敗或停止狀態的 HTTP Status。External 提示會列出所需
@@ -349,16 +360,22 @@ Active 區間，且 Summary 計數須相符。HTTP 與 JSONL 快照並非原子�
 因此不要求瞬間狀態完全一致。快速的有限案例可能在 HTTP Status 查詢前完成；
 使用 Harness Trigger 或預定 Stop 的案例必須檢查 HTTP 關聯。
 
+##### 預定停止與最終結果
+
 無限 Custom 在觀察到 Active 後預定 Stop：IMM／BUS 為 3 秒，EXT 為 10 秒。
 必要樣本、最後排空、資料完整性、Run ID、CSV 計數及退出碼都須符合案例要求。
 Summary 後仍持續讀取至 EOF，並等待程序退出。清理訊息會被記錄，但不能當作
 儀器 close 成功的證據。
+
+##### 期限與失敗處理
 
 Active 期限為 15 秒。執行 watchdog 為 45 秒，Simple External 擷取則為
 60 秒。HTTP Client 的請求逾時為 1 秒，程序期限為 5 秒。失敗或超過期限時，
 Harness 先要求 HTTP Stop，給予 10 秒寬限期，必要時可強制終止 Worker。
 尾端輸出讀取也有期限。強制終止一律失敗並標示清理未確認；後續案例停止，
 操作人員必須先確認儀器狀態。缺少觸發、結束事件或清理證據均不得通過。
+
+##### 排除項目與未驗證觀測
 
 非決定性的實機 Stop Before Active 競速不包含於此 Suite，報告標示為
 `not_run`。無硬體測試檢查 Harness 接受沒有 Active、零樣本且正常
@@ -635,37 +652,19 @@ Manifest schema 維持 `2`。獨立 CLI 單次回應 JSON 與 dry-run 預覽維�
 
 ## `start-trigger-record` 選項
 
+### 連線與工作階段
+
 | 選項 | 是否必要 | 預設值 | 說明 |
 | --- | --- | --- | --- |
 | `--resource RESOURCE` | 是 | 無 | VISA 資源字串，例如 USB 或 TCPIP HiSLIP。 |
 | `--model MODEL`、`--instrument-model MODEL` | 否 | live 為 auto；非確定性 dry-run/simulate 必要 | 接受 canonical model token 或已註冊的穩定型號 ID。它是 live 執行的預期型號防護，也是 dry-run/simulate 的規劃設定檔選擇器。Core 設定檔邏輯會標準化並驗證 `34460A`、`34461A`、`keysight-34460a` 與 `keysight-34461a` 等值。 |
 | `--visa-library TEXT`、`--backend TEXT` | 否 | 系統預設 | 已安裝環境中的選用 PyVISA library/backend 引數，例如 `@py`；backend 套件必須已安裝且可載入。Dry-run 與 simulator 執行會接受此選項，但不會開啟 VISA。 |
-| `--csv PATH` | 否 | Streaming 停用；其他情況為 `data/YYYY-MM-DD-HH-MM-SS.csv` | 明確指定 CSV 輸出路徑。空字串或僅含空白的路徑會以結束碼 `2` 拒絕，Dry-run 亦同。未啟用 Streaming 時，省略此項會在 `data` 下建立 UTC+8 時間戳記檔案。只有啟用 CSV 才會建立父目錄。 |
-| `--no-csv` | 否 | 關閉 | 當外部 orchestrator 儲存 JSONL `sample` events 時，停用本次執行的 CSV 輸出。不可與 `--csv` 同時使用。 |
-| `--csv-format data\|full` | 否 | `data` | `data` 僅輸出時間戳記、數值與單位；`full` 保留原有十欄及 metadata。 |
-| `--csv-time-columns elapsed,delta` | 否 | 無 | 可獨立或同時選擇 `elapsed_s` 與 `delta_t_s`，單位秒、三位小數。 |
-| `--status-format text\|jsonl` | 否 | `text` | 執行階段狀態輸出格式。`jsonl` 為 Agent 呼叫端每行發出一個 JSON 物件。 |
-| `--dry-run` | 否 | 關閉 | 驗證引數並列印規劃的量測、SCPI、讀取路徑和清除合約，而不開啟 VISA、寫入 CSV 或啟動 HTTP 伺服器。 |
-| `--simulate` | 否 | 關閉 | 針對確定的模擬儀器後端執行，而不開啟實機 VISA 工作階段。非 Streaming 的 Simple 模擬必須指定有限的 `--max-samples`。使用 `--simulate --streaming --json` 時，Simple 模式可省略筆數且不會套用隱藏上限，也可指定筆數以自然結束。無限 Streaming 必須由使用者或 Orchestrator 安排既有 Stop。 |
-| `--json` | 否 | 關閉 | `--status-format jsonl` 的別名。 |
-| `--streaming` | 否 | 關閉 | 選用 Run-bound Streaming，必須搭配 JSONL；只有明確指定 `--csv PATH` 才寫入 CSV。 |
 | `--timeout-ms N` | 否 | `5000` | VISA 工作階段逾時（毫秒）。支援範圍：`100` 到 `600000`。 |
-| `--trigger-timeout-ms N` | 否 | `10000` | 外接/自訂觸發等待逾時。支援範圍：`500` 到 `600000`。逾時會重新 arm 硬體模式，其本身並非擷取錯誤。對於預期的外接邊緣時間而言太短的值將會重複 arm 而不進行擷取。 |
-| `--sw-trigger-port N` | 否 | `8765` | 用於 `/command`、`/stop` 和 `/status` 的本機 HTTP 連接埠。使用 `0` 讓伺服器選擇連接埠，或使用 `1024` 到 `65535`。 |
-| `--sw-min-interval-ms N` | 否 | `0` | 接受的軟體觸發之間的最小間隔。使用 `0` 停用速率限制，或使用 `50` 到 `600000`。 |
-| `--sw-queue-max N` | 否 | `0` | 佇列軟體觸發的最大數量。支援範圍：`0` 到 `10000`；`0` 使用預設的安全限制。 |
-| `--trigger-mode software\|external\|immediate\|immediate-custom\|software-custom\|external-custom` | 否 | `software` | 精確選擇一種擷取模式。支援選項依設定檔而定；34460A 基礎設定檔排除 `external` 與 `external-custom`。 |
-| `--max-samples N` | 僅限簡單模式 | 無 | 在成功取得 N 個樣本後自動停止簡單模式。支援範圍：`1` 到 `1000000`。與自訂模式不相容。 |
-| `--trigger-count N` | 僅限自訂模式 | 無 | 儀器觸發計數。支援範圍：`1` 到 `1000000`。有限自訂模式下必要；不可與 `--trigger-count-infinite` 同時使用。 |
-| `--trigger-count-infinite` | 僅限自訂模式 | 關閉 | 持續執行直到 Stop 或發生錯誤。需要 `--sample-count` 與 `--allow-buffer-overflow-risk`，並自動啟用溢位監測。 |
-| `--monitor-overflow` | 僅限自訂模式 | 關閉 | 監測讀值記憶體溢位；Infinity 或 Stop on overflow 會自動啟用。 |
-| `--stop-on-overflow` | 僅限自訂模式 | 關閉 | 偵測到溢位時停止。 |
-| `--sample-count N` | 僅限自訂模式 | 無 | 每次觸發的儀器樣本計數。支援範圍：`1` 到 `1000000`。自訂模式下必要；與簡單模式不相容。 |
-| `--timer-interval-s SECONDS` | 否 | 無 | 啟用固定延遲的軟體計時器擷取。支援範圍：`0.5` 到 `86400` 秒。僅在 `--trigger-mode software` 時有效；當省略 `--trigger-mode` 時也有效（因為預設為 software）。可與 `--max-samples` 結合以限制計時器執行次數。 |
-| `--buffer-drain-size N` | 僅限自訂模式 | 無 | 每次緩衝區排空移除的最大讀值。支援範圍：`1` 到 `10000`，受儀器設定檔讀值記憶體限制。進階選項，僅在自訂模式下有效；不會變更 `TRIG:COUNT`、`SAMP:COUNT` 或儀器讀值記憶體容量。 |
-| `--allow-buffer-overflow-risk` | 否 | 關閉 | 允許自訂模式請求超過選定設定檔的讀值記憶體。這取決於排空讀值的速度是否夠快，可能會遺失資料或產生 SCPI 錯誤；不會允許不支援的範圍、端子、觸發模式，或超過讀值記憶體的 `--buffer-drain-size`。 |
-| `--hw-trigger-slope pos\|neg` | 否 | `neg` | 外接觸發邊緣極性。 |
-| `--hw-trigger-delay-s SECONDS` | 否 | `0.0` | 硬體觸發延遲，對應到 `TRIG:DEL`。支援範圍：`0` 到 `3600` 秒。 |
+
+### 量測設定
+
+| 選項 | 是否必要 | 預設值 | 說明 |
+| --- | --- | --- | --- |
 | `--measurement current-dc\|voltage-dc\|voltage-dc-ratio\|current-ac\|voltage-ac\|frequency\|period\|resistance-2w\|resistance-4w` | 否 | `current-dc` | 量測類型。 |
 | `--nplc VALUE` | 否 | `1.0` | 用於 DC 電流、DC 電壓、DCV 比率和電阻的電源線週期積分時間。DC/電阻/比率的允許值：`0.02`、`0.2`、`1`、`10`、`100`。AC 電流、AC 電壓、頻率與週期僅接受中性預設值 `1.0`。 |
 | `--auto-zero on\|off\|once` | 否 | `on` | 支援量測的自動歸零（Auto Zero）。`once` 在 DC 電流、DC 電壓和 2 線電阻下有效。DCV 比率僅接受預設/啟用（on）行為且不寫入 Auto Zero SCPI；4 線電阻、AC 量測、頻率與週期則將 Auto Zero 交給儀器處理。 |
@@ -678,6 +677,52 @@ Manifest schema 維持 `2`。獨立 CLI 單次回應 JSON 與 dry-run 預覽維�
 | `--current-terminal 3\|10` | 僅限電流 | 無 | 對公開端子選擇的設定檔而言的電流輸入端子。34461A 的 10 A 範圍需要 `--current-terminal 10`；`--current-terminal 10` 僅在 10 A 範圍下有效。34460A 設定檔拒絕電流端子選擇。 |
 | `--dcv-input-impedance default\|10m\|auto` | 僅限 DC 電壓或 DCV 比率 | `default` | DC 電壓輸入阻抗。`default` 不寫入阻抗指令；`10m` 強制為 10 MOhm；`auto` 啟用儀器自動（Auto）模式（在較低的 DC 電壓範圍下可能會顯示 HighZ）。 |
 | `--vm-comp-slope pos\|neg` | 否 | 無 | 設定後面板 VM Comp 輸出脈衝斜率。省略以保持 VM Comp 不變。 |
+
+### 一般觸發與控制
+
+| 選項 | 是否必要 | 預設值 | 說明 |
+| --- | --- | --- | --- |
+| `--trigger-timeout-ms N` | 否 | `10000` | 外接/自訂觸發等待逾時。支援範圍：`500` 到 `600000`。逾時會重新 arm 硬體模式，其本身並非擷取錯誤。對於預期的外接邊緣時間而言太短的值將會重複 arm 而不進行擷取。 |
+| `--sw-trigger-port N` | 否 | `8765` | 用於 `/command`、`/stop` 和 `/status` 的本機 HTTP 連接埠。使用 `0` 讓伺服器選擇連接埠，或使用 `1024` 到 `65535`。 |
+| `--sw-min-interval-ms N` | 否 | `0` | 接受的軟體觸發之間的最小間隔。使用 `0` 停用速率限制，或使用 `50` 到 `600000`。 |
+| `--sw-queue-max N` | 否 | `0` | 佇列軟體觸發的最大數量。支援範圍：`0` 到 `10000`；`0` 使用預設的安全限制。 |
+| `--trigger-mode software\|external\|immediate\|immediate-custom\|software-custom\|external-custom` | 否 | `software` | 精確選擇一種擷取模式。支援選項依設定檔而定；34460A 基礎設定檔排除 `external` 與 `external-custom`。 |
+| `--max-samples N` | 僅限簡單模式 | 無 | 在成功取得 N 個樣本後自動停止簡單模式。支援範圍：`1` 到 `1000000`。與自訂模式不相容。 |
+| `--timer-interval-s SECONDS` | 否 | 無 | 啟用固定延遲的軟體計時器擷取。支援範圍：`0.5` 到 `86400` 秒。僅在 `--trigger-mode software` 時有效；當省略 `--trigger-mode` 時也有效（因為預設為 software）。可與 `--max-samples` 結合以限制計時器執行次數。 |
+| `--hw-trigger-slope pos\|neg` | 否 | `neg` | 外接觸發邊緣極性。 |
+| `--hw-trigger-delay-s SECONDS` | 否 | `0.0` | 硬體觸發延遲，對應到 `TRIG:DEL`。支援範圍：`0` 到 `3600` 秒。 |
+
+### Custom 與緩衝區
+
+| 選項 | 是否必要 | 預設值 | 說明 |
+| --- | --- | --- | --- |
+| `--trigger-count N` | 僅限自訂模式 | 無 | 儀器觸發計數。支援範圍：`1` 到 `1000000`。有限自訂模式下必要；不可與 `--trigger-count-infinite` 同時使用。 |
+| `--trigger-count-infinite` | 僅限自訂模式 | 關閉 | 持續執行直到 Stop 或發生錯誤。需要 `--sample-count` 與 `--allow-buffer-overflow-risk`，並自動啟用溢位監測。 |
+| `--monitor-overflow` | 僅限自訂模式 | 關閉 | 監測讀值記憶體溢位；Infinity 或 Stop on overflow 會自動啟用。 |
+| `--stop-on-overflow` | 僅限自訂模式 | 關閉 | 偵測到溢位時停止。 |
+| `--sample-count N` | 僅限自訂模式 | 無 | 每次觸發的儀器樣本計數。支援範圍：`1` 到 `1000000`。自訂模式下必要；與簡單模式不相容。 |
+| `--buffer-drain-size N` | 僅限自訂模式 | 無 | 每次緩衝區排空移除的最大讀值。支援範圍：`1` 到 `10000`，受儀器設定檔讀值記憶體限制。進階選項，僅在自訂模式下有效；不會變更 `TRIG:COUNT`、`SAMP:COUNT` 或儀器讀值記憶體容量。 |
+| `--allow-buffer-overflow-risk` | 否 | 關閉 | 允許自訂模式請求超過選定設定檔的讀值記憶體。這取決於排空讀值的速度是否夠快，可能會遺失資料或產生 SCPI 錯誤；不會允許不支援的範圍、端子、觸發模式，或超過讀值記憶體的 `--buffer-drain-size`。 |
+
+### 輸出與 Streaming
+
+| 選項 | 是否必要 | 預設值 | 說明 |
+| --- | --- | --- | --- |
+| `--csv PATH` | 否 | Streaming 停用；其他情況為 `data/YYYY-MM-DD-HH-MM-SS.csv` | 明確指定 CSV 輸出路徑。空字串或僅含空白的路徑會以結束碼 `2` 拒絕，Dry-run 亦同。未啟用 Streaming 時，省略此項會在 `data` 下建立 UTC+8 時間戳記檔案。只有啟用 CSV 才會建立父目錄。 |
+| `--no-csv` | 否 | 關閉 | 當外部 orchestrator 儲存 JSONL `sample` events 時，停用本次執行的 CSV 輸出。不可與 `--csv` 同時使用。 |
+| `--csv-format data\|full` | 否 | `data` | `data` 僅輸出時間戳記、數值與單位；`full` 保留原有十欄及 metadata。 |
+| `--csv-time-columns elapsed,delta` | 否 | 無 | 可獨立或同時選擇 `elapsed_s` 與 `delta_t_s`，單位秒、三位小數。 |
+| `--status-format text\|jsonl` | 否 | `text` | 執行階段狀態輸出格式。`jsonl` 為 Agent 呼叫端每行發出一個 JSON 物件。 |
+| `--json` | 否 | 關閉 | `--status-format jsonl` 的別名。 |
+| `--streaming` | 否 | 關閉 | 選用 Run-bound Streaming，必須搭配 JSONL；只有明確指定 `--csv PATH` 才寫入 CSV。 |
+
+### 無硬體執行模式
+
+| 選項 | 是否必要 | 預設值 | 說明 |
+| --- | --- | --- | --- |
+| `--dry-run` | 否 | 關閉 | 驗證引數並列印規劃的量測、SCPI、讀取路徑和清除合約，而不開啟 VISA、寫入 CSV 或啟動 HTTP 伺服器。 |
+| `--simulate` | 否 | 關閉 | 針對確定的模擬儀器後端執行，而不開啟實機 VISA 工作階段。非 Streaming 的 Simple 模擬必須指定有限的 `--max-samples`。使用 `--simulate --streaming --json` 時，Simple 模式可省略筆數且不會套用隱藏上限，也可指定筆數以自然結束。無限 Streaming 必須由使用者或 Orchestrator 安排既有 Stop。 |
+
 
 `--measurement` 預設為 `current-dc`，因此現有的電流量測記錄指令不需要特別指定。新指令應偏好使用 `--range`；`--current-range` 繼續適用於現有的 DC 電流腳本。對於 `current-ac`、`voltage-dc`、`voltage-dc-ratio`、`voltage-ac`、`frequency`、`period`、`resistance-2w` 和 `resistance-4w` 請使用 `--range`；`--current-range` 在這些量測下會被拒絕。
 `--dcv-input-impedance` 僅在 `--measurement voltage-dc` 或 `--measurement voltage-dc-ratio` 時有效。使用 `default` 以保持儀器目前的 Input Z 設定不變，`10m` 強制為 10 MOhm，或 `auto` 啟用 34461A 的 Auto Input Z 行為。當 Auto 作用於較低 DC 電壓範圍時，儀器可能會顯示 HighZ。

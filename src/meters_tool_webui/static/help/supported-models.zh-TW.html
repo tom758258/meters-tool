@@ -75,7 +75,7 @@ Dry-run 與 simulation 可使用所選的 planning model。</p>
 支援不會在 USB/system-VISA、TCPIP/system-VISA 與 TCPIP/pyvisa-py 之間轉移。
 硬性 model/profile 限制仍會強制執行。</p>
 <p>不在目前 Product-open matrix 內的要求，包括未知 model、不支援的連線或功能組合，以及硬性安全限制，都會 fail closed。</p>
-<p>在 live 模式中，CLI <code>--model</code> 與 WebUI <code>Expected model</code> 只是 expected-model guard。
+<p>在 live 模式中，CLI <code>--model</code> 與 WebUI <code>Expected model</code>（預期型號） 只是 expected-model guard。
 runtime driver/profile 由連接儀器 <code>*IDN?</code> 決定。selected/detected 不一致會在儀器設定前失敗。
 Dry-run 與 simulator 執行使用 selected/no-hardware planning profile，不查詢實機。</p>
 <table>
@@ -205,10 +205,11 @@ Finite 執行超過 model reading-memory limit 時，也需要該確認，
 <p>VISA backend 支援是精確連線範圍的一部分，而不是 model capability。
 除非介面明確提供另一個受支援 backend，正常 Product 作業使用電腦的 System VISA runtime。
 選用 backend scopes 互相獨立：選擇另一個 backend 不會解鎖未支援的 model、transport、量測或其他 Product 支援。
-WebUI 與 Desktop 可在裝置設定選擇 System VISA（預設）或 PyVISA-py（<code>@py</code>）。
+WebUI 與 Desktop 可在 <code>Device options</code>（裝置選項）中選擇 System VISA（預設）或 PyVISA-py（<code>@py</code>）。
 PyVISA-py 預設安裝並隨 Windows 成品提供，僅支援 34461A TCPIP；
 USB/<code>@py</code>、34460A TCPIP 及其他 backend 不在正式支援範圍。
 System VISA 明確載入 <code>@ivi</code>；即使設定 <code>PYVISA_LIBRARY</code>，也不會自動改用其他 backend。</p>
+<h3 id="pyvisa-py-清理相容性">PyVISA-py 清理相容性</h3>
 <p>34461A TCPIP 使用 PyVISA-py 時，<code>control_ren(6)</code> 與 <code>control_ren(0)</code>
 可能因已知相容性限制而發生 <code>VisaIOError</code>。Cleanup 結果會保留原始錯誤；
 這些結果不代表 REN 控制成功，也無法獨立確認儀器實際的 Local 狀態。

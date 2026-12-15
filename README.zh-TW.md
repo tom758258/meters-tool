@@ -136,6 +136,8 @@ uv sync --all-extras --link-mode=copy --reinstall-package meters-tool
   --status-format jsonl
 ```
 
+### 啟動 WebUI
+
 啟動 WebUI 主控台伺服器：
 
 ```powershell
@@ -150,6 +152,8 @@ uv sync --all-extras --link-mode=copy --reinstall-package meters-tool
 
 Launcher 僅繫結本機 loopback，預設從 Port `8767` 搜尋最多 100 個可用 Port，確認 WebUI capabilities identity 後開啟瀏覽器。`--port 9000` 固定 Port；`--port 9000 --auto-port` 從 `9000` 開始搜尋。
 
+### Desktop 開發模式
+
 開發 Desktop shell 時，從 `desktop/` 啟動 Electron：
 
 ```powershell
@@ -160,7 +164,9 @@ npm start
 
 Desktop 開發模式透過專案 `.venv` 使用同一個私有 FastAPI/WebUI host；Electron 不另建 frontend。
 
-實機預設透過 `pyvisa.ResourceManager("@ivi")` 使用 System VISA；CLI 可指定 `--visa-library "@py"`，WebUI/Desktop 可在「裝置選項 > VISA 後端」選擇 PyVISA-py。沒有自動 fallback，也不會依 `PYVISA_LIBRARY` 改選後端。`@py` 僅正式支援 34461A TCPIP；System VISA 支援 34461A USB／TCPIP 與 34460A USB 已登錄的功能。Windows 封裝隨附 PyVISA-py，以及用於 LAN 資源探索的 `psutil`／`zeroconf`；不含額外 USB 驅動。詳細操作請參閱 [CLI README](docs/cli/README.zh-TW.md) 與 [WebUI README](docs/webui/README.zh-TW.md)。
+### 實機 VISA 後端
+
+實機預設透過 `pyvisa.ResourceManager("@ivi")` 使用 System VISA；CLI 可指定 `--visa-library "@py"`，WebUI/Desktop 可在`Device options`（裝置選項） > `VISA Backend`（VISA 後端）選擇 PyVISA-py。沒有自動 fallback，也不會依 `PYVISA_LIBRARY` 改選後端。`@py` 僅正式支援 34461A TCPIP；System VISA 支援 34461A USB／TCPIP 與 34460A USB 已登錄的功能。Windows 封裝隨附 PyVISA-py，以及用於 LAN 資源探索的 `psutil`／`zeroconf`；不含額外 USB 驅動。詳細操作請參閱 [CLI README](docs/cli/README.zh-TW.md) 與 [WebUI README](docs/webui/README.zh-TW.md)。
 
 ## 建置
 
@@ -274,6 +280,7 @@ Windows CI 會另行執行 `tests\cli\test_cli_wrappers.py`；完整 `release-ac
 
 ## 文件
 
+* [文件撰寫指引](docs/documentation-style.zh-TW.md)
 * [版本紀錄](CHANGELOG.md)
 * [Core README](docs/core/README.zh-TW.md)
 * [支援型號](docs/core/supported-models.zh-TW.md)

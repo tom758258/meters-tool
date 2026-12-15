@@ -6,6 +6,16 @@
 
 [WebUI 本地化合約](localization-contract.md) 定義瀏覽器呈現的本地化。WebUI 使用不依賴套件的語系 runtime、English fallback、English／繁體中文語系目錄、靜態與動態瀏覽器呈現，以及安全的命名插值。右上角永久顯示的地球與文字按鈕可切換 English 與繁體中文。有效的已儲存語系優先於瀏覽器偵測與 English fallback；手動選擇使用 `meters-tool.webui.locale` 儲存鍵。切換會立即更新頁面，不重新載入或呼叫 runtime/API，並從快取狀態重新轉譯，同時保留表單值、作用中的作業、面板、狀態日誌、Live 取樣、圖表設定、資源 metadata 與支援摘要。未知的 Core/backend/status 診斷、原始 status JSON、取樣 metadata 與 schema 保持原始內容。Core、HTTP API 端點與狀態碼、現有回應欄位、表單值、支援政策、儀器執行階段，以及 JSON/JSONL schema 都不變；CSV 則新增 Data/Full 格式與選用時間欄位。繁體中文語系目錄術語與瀏覽器呈現使用共用的欄位標題配置。
 
+## 快速導覽
+
+- [資源掃描](#資源掃描)
+- [量測模式](#量測模式)
+- [觸發模式](#觸發模式)
+- [即時資料](#即時資料-live-data)
+- [CSV 輸出](#csv-輸出選擇與開啟-csv)
+- [HTTP API 摘要](#http-api-摘要)
+- [疑難排解](#疑難排解)
+
 ## 目的
 
 WebUI 配接器 (adapter) 圍繞 `meters_tool_core` 中共享的 Core 執行階段 (runtime)，提供本機 FastAPI 和瀏覽器介面。
@@ -188,17 +198,17 @@ http://127.0.0.1:8767/
 
 主要區域：
 
-- 右上角工具列：語言、主題與 `說明`（英文介面為 `Help`）控制項。
+- 右上角工具列：語言、主題與 `Help`（說明）控制項。
 - 標頭：`Meters Tool` 和 `Local acquisition console`。
-- `Device / Resource` 列：`VISA resource`、`Live resource`（實機資源）、`Scan Device`、`支援裝置` 清單，以及 `Device options` 齒輪中的執行模式、型號選擇器與型號支援摘要。此列預設展開，可收合成包含目前執行模式的資源/型號摘要。
-- `Expected model` 選擇器預設為 `Auto-detect`，會在 Start 時使用連接中的儀器 IDN。若明確選擇 `Require 34460A` 或 `Require 34461A`，仍會讀取 IDN，只有在符合時才啟動。偵測到的 IDN 選擇設定檔仍為實機執行階段設定檔。
+- `Device / Resource`（裝置 / 資源）列：`VISA resource`（VISA 資源）、`Live resource`（即時資源）、`Scan Device`（掃描裝置）、`Supported devices`（支援裝置）清單，以及 `Device options`（裝置選項）齒輪中的執行模式、型號選擇器與型號支援摘要。此列預設展開，可收合成包含目前執行模式的資源/型號摘要。
+- `Expected model`（預期型號）選擇器預設為 `Auto-detect`（自動偵測），會在 Start 時使用連接中的儀器 IDN。若明確選擇 `Require 34460A`（要求 34460A）或 `Require 34461A`（要求 34461A），仍會讀取 IDN，只有在符合時才啟動。偵測到的 IDN 選擇設定檔仍為實機執行階段設定檔。
 - 型號支援摘要顯示來自 `/api/capabilities` 的驗證狀態、開啟工作流程群組、型號限制以及傳輸/後端範圍狀態。這僅供操作人員檢視；Core 仍會透過支援原則與執行器最終關卡拒絕不支援的直接後端提交。
-- 狀態列 (Status strip)：`State`、`Captured`、`Errors` 和 `CSV`。
-- 動作按鈕：`Start`、`Trigger`、`Stop` 和 `Open CSV`。
-- 用於裝置/資源設定、Run Setup、Output Settings（輸出設定）、量測設定、觸發設定、即時資料 (Live data) 與狀態詳細資料的可摺疊設定面板。
+- 狀態列 (Status strip)：`State`（狀態）、`Sample`（取樣）、`Errors`（錯誤）、`Overflow`（溢位）及 `Data integrity`（資料完整性）；CSV 狀態欄位保留於狀態資料。
+- 動作按鈕：`Start`（開始）、`Trigger`（觸發）、`Stop`（停止）和 `Open CSV`（開啟 CSV）。
+- 用於裝置/資源設定、`Run Setup`（執行設定）、`Output Settings`（輸出設定）、量測設定、觸發設定、即時資料 (Live data) 與狀態詳細資料的可摺疊設定面板。
 - 即時資料面板包含最新讀值、取樣時間、觸發來源、趨勢圖表、統計資料、最近取樣表格以及所選取樣的 metadata。
 
-`支援裝置` 按鈕會開啟一個精簡的 WebUI 連線清單，僅顯示目前 WebUI 正式支援的連線方式（由 Core 能力 metadata 衍生）。如需操作人員所見之連線清單，請參閱 [WebUI／Desktop 使用者指南](USER_GUIDE.zh-TW.md)；確切的產品支援型號與連線範圍請參閱 [支援型號](../core/supported-models.zh-TW.md)。
+`Supported devices`（支援裝置）按鈕會開啟一個精簡的 WebUI 連線清單，僅顯示目前 WebUI 正式支援的連線方式（由 Core 能力 metadata 衍生）。如需操作人員所見之連線清單，請參閱 [WebUI／Desktop 使用者指南](USER_GUIDE.zh-TW.md)；確切的產品支援型號與連線範圍請參閱 [支援型號](../core/supported-models.zh-TW.md)。
 
 ### 瀏覽器語言
 
@@ -210,55 +220,113 @@ English／繁體中文呈現使用以下術語規則。繁體中文的 Measureme
 
 ### 內建說明
 
-`說明` 位於右上角工具列。在瀏覽器 WebUI 中，點擊後會在新的瀏覽器分頁
+`Help`（說明）位於右上角工具列。在瀏覽器 WebUI 中，點擊後會在新的瀏覽器分頁
 開啟隨附的 WebUI／Desktop 使用者指南；在 Electron Desktop 中，指南會使用
 系統預設瀏覽器開啟。開啟的指南會依目前選取的 WebUI 語言顯示，支援 English
 與繁體中文。兩種入口使用相同的隨附說明內容，且不依賴外部文件網站。
 
 ## 執行模式
 
-`Device options` 提供三種僅限目前頁面的執行模式：
+`Device options`（裝置選項）提供三種僅限目前頁面的執行模式：
 
-- `Real` 是每次載入頁面的預設值，維持既有的 VISA resource、掃描、IDN preflight、支援原則、擷取、觸發、CSV、Stop 與清理行為。
-- `Simulate` 必須明確選擇 34460A 或 34461A，並使用 Core 的 deterministic simulator 完整執行 acquisition runtime。它不會掃描、開啟、查詢真實 VISA resource，也不會向其送出指令。模擬 sample 會使用一般 status/event 路徑，因此最新讀值、圖表、統計資料、最近 sample、Stop 與正常 CSV 行為都可使用。
+- `Real`（實機）是每次載入頁面的預設值，維持既有的 VISA resource、掃描、IDN preflight、支援原則、擷取、觸發、CSV、Stop 與清理行為。
+- `Simulate`（模擬）必須明確選擇 34460A 或 34461A，並使用 Core 的 deterministic simulator 完整執行 acquisition runtime。它不會掃描、開啟、查詢真實 VISA resource，也不會向其送出指令。模擬 sample 會使用一般 status/event 路徑，因此最新讀值、圖表、統計資料、最近 sample、Stop 與正常 CSV 行為都可使用。
 - `Dry-run` 必須明確選擇 34460A 或 34461A planning model，且只建立 Core execution plan。它不建立 active run、不執行 acquisition 或真實 VISA I/O，也不產生 Live data sample。計畫會顯示於 Status details，包括 SCPI commands、read path、cleanup steps 與 option summary。開始 preview 時會清除上一次 runtime 留在畫面上的 Live data。
 
-Execution mode 不會儲存於 local storage、cookie 或其他持久化設定；Start／Preview request pending 或 active run 期間不可切換，重新載入頁面一律回到 `Real`。Simulation 與 Dry-run 結果都不能作為實機驗證成功的證據。
+Execution mode 不會儲存於 local storage、cookie 或其他持久化設定；Start／Preview request pending 或 active run 期間不可切換，重新載入頁面一律回到 `Real`（實機）。Simulation 與 Dry-run 結果都不能作為實機驗證成功的證據。
 
 ## 基本工作流程
 
 1. 啟動 WebUI 伺服器。
 2. 開啟 `http://127.0.0.1:8767/`。
-3. 手動輸入 VISA 資源或點擊 `Scan Device`。
-4. 除非需要強制指定 34460A 或 34461A，否則請在 `Device options` 中將 `Expected model` 保持在 Auto-detect，然後選擇量測與觸發設定。
-5. 首次接觸實機硬體時，請保持低風險的預設值：啟用自動量程 (Auto Range on)、立即觸發 (immediate trigger)，以及較小的 `max_samples` 值。
-6. 點擊 `Start`。
+3. 手動輸入 VISA 資源或點擊 `Scan Device`（掃描裝置）。
+4. 除非需要強制指定 34460A 或 34461A，否則請在 `Device options`（裝置選項）中將 `Expected model`（預期型號）保持在 `Auto-detect`（自動偵測），然後選擇量測與觸發設定。
+5. 首次接觸實機硬體時，請保持低風險的預設值：啟用 `Auto range`（自動量程）、明確選擇 `Immediate`（立即），並設定較小的 `Max samples`（最大取樣數，`max_samples`）。
+6. 點擊 `Start`（開始）。
 7. 觀察狀態列與即時資料面板。
-8. 若為手動軟體觸發模式，請在準備就緒時點擊 `Trigger`。
-9. 點擊 `Stop` 以請求經由 Core 路由的停止動作。
-10. 啟用 CSV 的執行停止 (inactive) 且 CSV 存在後，點擊 `Open CSV`。
+8. 若為手動軟體觸發模式，請在準備就緒時點擊 `Trigger`（觸發）。
+9. 點擊 `Stop`（停止）以請求經由 Core 路由的停止動作。
+10. 啟用 CSV 的執行停止 (inactive) 且 CSV 存在後，點擊 `Open CSV`（開啟 CSV）。
 
 WebUI 每個後端程序僅允許一個作用中的執行 (run)。
 
 ## 資源掃描
 
-`Scan Device` 會呼叫：
+### 掃描流程
+
+`Scan Device`（掃描裝置）會呼叫：
 
 ```text
 GET /api/resources?verify=true&live_only=true
 ```
 
-後端會使用 Core 的資源列表行為。啟用驗證時，它會開啟每個候選資源並查詢 `*IDN?`。當 `live_only=true` 時，它僅會傳回有回應且為作用中 (live) 裝置的資源。
+1. Core 列出候選 VISA 資源。
+2. 啟用驗證時，開啟每個候選資源並查詢 `*IDN?`。
+3. `live_only=true` 時，只傳回有回應的實機資源。
+4. 選取結果會填入 `VISA resource`（VISA 資源）；也可以手動輸入已知資源。
 
-驗證的掃描結果在傳回的 IDN 與支援的 Core 設定檔匹配時，包含可為空的型號 metadata。34460A IDN 傳回 `instrument_model: "34460A"` 與 `instrument_model_id: "keysight-34460a"`；34461A IDN 則傳回對應的 `34461A` 與 `keysight-34461a` 值。巢狀的 `matched_profile` 包含 `vendor`、`model` 與 `model_id`。未知或空白的實機 IDN 仍保留在資源列表中，並將 `instrument_model`、`instrument_model_id` 與 `matched_profile` 設為 null，因此後端不會從備援功能設定檔猜測偵測到的身份。
+### 型號辨識
 
-選擇實機資源會將其複製到 `VISA resource` 輸入欄位中。當掃描推斷出支援的型號且 `Expected model` 仍為 Auto-detect 時，瀏覽器可能會載入 `/api/capabilities?model=<model>` 以顯示選項，但仍會將 `Expected model` 保持在 Auto-detect。Start 一律會先執行新的後端 IDN preflight。
+驗證後的掃描結果包含下列可為空的 metadata：
 
-使用者仍然可以手動輸入資源，並在掃描後於 `Device options` 中要求特定的 `Expected model`。
+| IDN 比對結果 | `instrument_model` | `instrument_model_id` | `matched_profile` |
+| --- | --- | --- | --- |
+| 34460A | `34460A` | `keysight-34460a` | 設定檔 metadata |
+| 34461A | `34461A` | `keysight-34461a` | 設定檔 metadata |
+| 未知或空白的實機 IDN | `null` | `null` | `null` |
 
-WebUI 與 Desktop 可在裝置選項中選擇 System VISA（預設）或隨程式提供的 PyVISA-py（`@py`）。資源掃描 query、Start 與 Plan payload 的 `visa_library` 僅接受未設定／空白或 `@py`；其他值回傳 422。掃描與驗證會將選擇傳入 Core。切換後會清除資源及掃描 metadata、忽略過期掃描與功能回應，並重新計算功能可用性。Start／Preview 處理中及執行中會鎖定後端。支援裝置面板的獨立切換僅篩選 Core metadata 產生的型號／連線清單，不會修改執行後端。`@py` 僅支援 34461A LAN/TCPIP；System VISA 支援 34461A USB/system-VISA 與 LAN/TCPIP，以及 34460A USB/system-VISA；詳見 [支援型號](../core/supported-models.zh-TW.md)。
+比對成功時，`matched_profile` 包含 `vendor`、`model` 與 `model_id`。未知或空白的實機 IDN 仍保留在列表中；後端不會從備援能力設定檔猜測儀器身份。
 
-`live_validated_full_suite` 與 `transport_pending` 是 Core-owned machine-readable status。WebUI 不公開 Validation mode；normal browser starts 只允許 Product-open scopes/features，non-Product-open 仍被封鎖。瀏覽器會停用產品不可用的功能選項，但該狀態僅為 UX；Core 驗證、支援原則關卡以及 `run_start_session()` 最終關卡仍是安全邊界。
+- `Expected model`（預期型號）為 `Auto-detect`（自動偵測）時，已辨識的掃描結果可能重新載入 `/api/capabilities?model=<model>` 以更新顯示，不會修改預期型號。
+- 使用者可在掃描後於 `Device options`（裝置選項）要求特定型號。
+- `Start`（開始）一律重新執行後端 IDN preflight。
+
+### VISA 後端選擇
+
+WebUI 與 Desktop 可在裝置選項中選擇 System VISA（預設）或隨程式提供的 PyVISA-py（`@py`）。System VISA 明確載入 `@ivi`，避免 PyVISA 自動退回 `@py`。
+
+| 連線方式 | 34460A | 34461A |
+| --- | --- | --- |
+| USB / System VISA（USB/system-VISA） | 已登錄功能開放 | 開放 |
+| LAN/TCPIP / System VISA | 未開放 | 開放 |
+| LAN/TCPIP / PyVISA-py（`@py`） | 未開放 | 開放 |
+| USB / PyVISA-py（`@py`） | 未開放 | 未開放 |
+
+此表僅摘要連線範圍；精確型號、量測、觸發與功能支援以 [支援型號](../core/supported-models.zh-TW.md) 為準。其他組合仍不開放。
+
+### API 參數與 metadata
+
+| Endpoint | 選用 `visa_library` 位置 |
+| --- | --- |
+| `GET /api/resources` | Query |
+| `POST /api/runs` | Payload |
+| `POST /api/plan` | Payload |
+
+| Selector | 行為 |
+| --- | --- |
+| 未設定、`null` 或空白 | System VISA |
+| `@py` | PyVISA-py |
+| 其他值 | HTTP 422 |
+
+掃描與驗證會將 selector 傳入 Core。`supported_devices[].backend_connections` 依 Core metadata 將 backend scope 對應至 Product-open USB/TCPIP 連線。既有 `connections` 保留 System VISA 清單以維持相容性。
+
+### 後端切換與支援裝置面板
+
+切換通訊後端時：
+
+- 清除掃描 metadata，並忽略過期的掃描與能力回應。
+- 清除資源位址。
+- 重新計算功能可用性。
+
+開始／預覽處理中及量測執行中會鎖定後端選擇。模擬與 Dry-run 保持無硬體執行及原有規劃型號行為。
+
+`Supported devices`（支援裝置）面板的獨立切換控制項只篩選 `Model`（型號）與 `Connections`（連線方式）metadata；開啟時預設顯示目前選定的通訊後端，不會修改執行表單的 `visa_library`。
+
+### 驗證與安全
+
+`live_validated_full_suite` 與 `transport_pending` 為 Core 擁有的機器可讀狀態。WebUI 不公開驗證模式；一般瀏覽器啟動只允許 Product-open 的 scope 與功能。
+
+**重要：** 掃描成功不代表可以進行實機量測。瀏覽器停用選項僅供操作指引；Core 驗證、支援政策閘門及 `run_start_session()` 最終閘門仍會阻擋偽造或過期請求。
 
 ## 量測模式
 
@@ -273,19 +341,23 @@ GET /api/capabilities?model=keysight-34461a
 
 當省略 `model` 時，`/api/capabilities` 會傳回具有 `defaults.instrument_model = null` 與 `model_resolution.resolved = false` 的相容 34461A 形狀能力表。瀏覽器在 Auto 時不送出 `instrument_model`；明確的 Expected model 選擇會送出 `"34460A"` 或 `"34461A"`。在 Auto-detect 模式下，能力控制項與支援摘要會使用該備援功能檢視，直到 Start 或 Scan 偵測到 IDN。此顯示上下文不會選擇實機驅動程式；實機執行仍使用偵測到的 IDN 選擇設定檔作為執行階段驅動程式。
 
+### 型號身份欄位
+
 型號身份 metadata 是附加內容；現有型號欄位保留原本的值與意義：
 
 | 欄位 | 範例 | 意義 |
 | --- | --- | --- |
 | `model` | `34461A` | 標準化的儀器型號 token，以及既有的公開型號合約。 |
 | `model_id` | `keysight-34461a` | 穩定且可供機器讀取的設定檔識別碼。 |
-| `display_model` | `Auto-detect` 或 `34461A` | 供 UI 顯示的文字。 |
+| `display_model` | `Auto-detect`（自動偵測）或 `34461A` | 供 UI 顯示的文字。 |
 | `capability_profile` | `34461A` | 目前顯示能力所使用的設定檔。 |
 | `capability_profile_id` | `keysight-34461a` | 顯示中能力設定檔的穩定 ID。 |
 | `instrument_model` | `34461A` | 依所屬 payload 而定的既有選定或偵測型號欄位。 |
 | `instrument_model_id` | `keysight-34461a` | 只有在資源 IDN 與設定檔匹配後才會有值的穩定 ID。 |
 
-`instrument_profile` 與每個 `available_profiles` 項目都包含 `model` 與 `model_id`。`support_summary.model_id` 對應其既有的 `model`，而 `capability_profile_id` 對應 `capability_profile`。對尚未解析的 Auto-detect，兩個 ID 都描述顯示中的 34461A 備援能力設定檔：`display_model` 保持 `Auto-detect`、`defaults.instrument_model` 保持 null，且 `model_resolution` 保持未解析，同時增加 `fallback_profile_id: "keysight-34461a"`。此 fallback ID 不代表已偵測到實機儀器。明確的設定檔查詢則讓兩個 fallback 欄位保持 null。
+`instrument_profile` 與每個 `available_profiles` 項目都包含 `model` 與 `model_id`。`support_summary.model_id` 對應其既有的 `model`，而 `capability_profile_id` 對應 `capability_profile`。對尚未解析的 Auto-detect，兩個 ID 都描述顯示中的 34461A 備援能力設定檔：`display_model` 保持 `Auto-detect`（自動偵測）、`defaults.instrument_model` 保持 null，且 `model_resolution` 保持未解析，同時增加 `fallback_profile_id: "keysight-34461a"`。此 fallback ID 不代表已偵測到實機儀器。明確的設定檔查詢則讓兩個 fallback 欄位保持 null。
+
+### 支援摘要與在地化
 
 `support_summary` 保留既有的 English 呈現欄位，並新增下列同層級的語意鍵 metadata：
 
@@ -300,6 +372,8 @@ pending_keys
 純量鍵分別對應 `status_text` 與 `runtime_driver_note`；鍵列表則依位置對應 `open_workflows`、`limits` 與 `pending`。瀏覽器在可用時使用已識別的鍵。遺失、格式錯誤、未知、較短或較長的鍵列表都不能移除、重新排序或增加文字項目：既有的文字列表仍是權威的顯示項目與備援內容。這些鍵只是呈現 metadata，不會影響支援原則的執行。原始的 `validation_status`、傳輸、後端、型號與設定檔身份值仍是機器值。最新的原始摘要可從記憶體重新轉譯，不需再次要求 capability。語系切換使用此快取，且不會將瀏覽器語系傳給 API。
 
 標準型號名稱仍可供一般使用，穩定的型號 ID 也可作為設定檔查詢輸入。選定的型號仍是預期型號防護；從 live `*IDN?` 偵測到的設定檔仍是執行階段驅動程式。型號 ID 不代表支援狀態或生命週期狀態。
+
+### 功能支援 metadata
 
 `/api/capabilities` 也包含額外的支援 metadata。每個確切的實機連線範圍保留其現有的 `validation_status`、`transport_scope` 與 `backend_scope` 欄位，並新增 `features.measurement` 與 `features.trigger_mode` 對照表。功能項目公開其自身的 `validation_status`；量測鍵使用現有的配接器端名稱，例如 `voltage-dc-ratio`。現有的回應欄位不會被移除或重新命名。
 
@@ -332,7 +406,7 @@ Expected model 檢查是選用的。Core 會在 Start 時驗證連接儀器的�
 - NPLC 僅出現在支援的量測中。
 - AC、頻率和週期量測不顯示 NPLC。
 - AC 濾波器會在支援的 AC 電流、AC 電壓、頻率和週期中顯示。
-- AC 電流和 AC 電壓可選擇 `Keep current setting`，此選項不會送出 AC filter payload；頻率和週期則直接選取其預設的 `20 Hz`。
+- AC 電流和 AC 電壓可選擇 `Keep current setting`（保留目前設定），此選項不會送出 AC filter payload；頻率和週期則直接選取其預設的 `20 Hz`。
 - 閘門時間 (Gate Time) 僅出現在頻率和週期，預設值為 `0.1` 秒。逾時 (Timeout) 僅出現在頻率，預設為 `auto`；週期會隱藏它且不送出逾時 payload。
 - 電流端子選擇僅在支援的電流量測中顯示。
 - 在 34460A 設定檔選定時，電流量程排除 10 A 且電流端子選擇會被隱藏，因為基礎 34460A 設定檔沒有 10 A 端子/路徑。自訂模式讀值記憶體限制為 1000 筆。
@@ -364,7 +438,7 @@ UI 行為：
 
 - 非自訂的觸發模式顯示 `max_samples`。
 - `software` 模式可使用選用的軟體計時器。
-- 手動軟體觸發模式顯示 `Trigger` 按鈕。
+- 手動軟體觸發模式顯示 `Trigger`（觸發）按鈕。
 - 自訂觸發模式顯示觸發次數、無限觸發、取樣數、緩衝區排空大小、溢位監測、
   溢位時停止與緩衝區溢位風險。Start 按鈕會檢查 Core 的確切 Custom 採集支援範圍。
 - 外接觸發模式顯示硬體斜率、硬體延遲與觸發逾時。
@@ -455,19 +529,23 @@ GET /api/runs/current
 
 瀏覽器端趨勢圖具有三種僅限前端的縮放模式：
 
-- `Auto deviation` 是預設值，並保留原本的圖表行為。它將執行中的第一個數值樣本保持為基線，並在每次轉譯時重新縮放，使得最大可見偏差對應到中心線往外四個網格步長。
-- `Auto absolute` 使用最近可見數值樣本的實際最小值和最大值，並帶有微小襯墊，使線條不會貼在圖表邊界上。
-- `Manual span` 將第一個數值取樣保持為中心，並使用操作人員輸入的正數原始單位跨度作為固定的 `baseline +/- span` 範圍。此範圍外的數值會被裁切到圖表邊界，且目前版本不會另外顯示 `clipped indicator`。
+- `Auto deviation`（自動偏差）是預設值，並保留原本的圖表行為。它將執行中的第一個數值樣本保持為基線，並在每次轉譯時重新縮放，使得最大可見偏差對應到中心線往外四個網格步長。
+- `Auto absolute`（自動絕對值）使用最近可見數值樣本的實際最小值和最大值，並帶有微小襯墊，使線條不會貼在圖表邊界上。
+- `Manual span`（手動跨度）將第一個數值取樣保持為中心，並使用操作人員輸入的正數原始單位跨度作為固定的 `baseline +/- span` 範圍。此範圍外的數值會被裁切到圖表邊界，且目前版本不會另外顯示 `clipped indicator`。
 
 這些模式僅影響圖表顯示，不影響原始樣本值、統計資料、CSV 輸出、API 樣本 payload、儀器設定或 SCPI 指令。圖表縮放控制項不包含在 `POST /api/runs` 中。
 
 ## CSV 輸出、選擇與開啟 CSV
 
-`Output Settings` 位於 `Run Setup` 下方，預設展開。Data CSV 預設為 `timestamp_utc_plus_8,value,unit`；Full 保留原有十欄及 metadata。Elapsed 與 Sample Interval Δt 可獨立勾選，預設皆關閉，依序附加 `elapsed_s`、`delta_t_s`。相對時間使用 PC Writer 單調時鐘；首筆為 `0.000`／空白，同批 Buffered 資料共用接收時間，並非 ADC 間隔。
+`Output Settings`（輸出設定）位於 `Run Setup`（執行設定）下方，預設展開。`Data`（量測資料）為預設格式，欄位為 `timestamp_utc_plus_8,value,unit`；`Full`（完整紀錄）保留原有十欄及 metadata。`Elapsed time (s)`（經過時間（s））與 `Sample interval Δt (s)`（取樣間隔 Δt（s））可獨立勾選，預設皆關閉，依序附加 `elapsed_s`、`delta_t_s`。相對時間使用 PC Writer 單調時鐘；首筆為 `0.000`／空白，同批 Buffered 資料共用接收時間，並非 ADC 間隔。
+
+### 輸出請求與預設值
 
 CSV 輸出預設啟用。瀏覽器會在 `POST /api/runs` 傳送選用的 `csv_enabled` boolean；舊 API caller 省略此欄位時預設為 `true`。選用 `csv_format` 預設為 `data`，`csv_time_columns` 預設為空；舊呼叫端不需要提供新欄位。`csv_enabled=true` 時可提供選用的 `csv` 路徑，省略則使用預設時間戳記路徑。`csv_enabled=false` 時，後端會忽略殘留的 `csv` 值，Core 不會建立 CSV writer、檔案或僅供 CSV 使用的父目錄。
 
-`CSV path` 欄位也有一個 `Select` 按鈕。它呼叫：
+### 選取資料夾
+
+`CSV path`（CSV 路徑）欄位也有一個 `Select`（選取）按鈕。它呼叫：
 
 ```text
 POST /api/csv/select-folder
@@ -497,12 +575,14 @@ POST /api/csv/select-folder
 前端行為：
 
 - `CSV 輸出` checkbox 預設為勾選。
-- 取消勾選會停用 `CSV path`、`Select`、格式與時間欄位控制，但保留所有設定；重新勾選後恢復。
-- 選取的資料夾會在現有的 `CSV path` 輸入欄位中填入傳回的帶有時間戳記的 `.csv` 路徑。
+- 取消勾選會停用 `CSV path`（CSV 路徑）、`Select`（選取）、格式與時間欄位控制，但保留所有設定；重新勾選後恢復。
+- 選取的資料夾會在現有的 `CSV path`（CSV 路徑）輸入欄位中填入傳回的帶有時間戳記的 `.csv` 路徑。
 - 操作人員仍可手動編輯或清除 CSV 路徑。
-- `Start` 會傳送 `csv_enabled`，且只有啟用 CSV 時才傳送正規化後的路徑。
+- `Start`（開始）會傳送 `csv_enabled`，且只有啟用 CSV 時才傳送正規化後的路徑。
 
 目前或最新執行的 status 包含 `csv_enabled`。CSV 啟用時 `csv_path` 是 resolved path string；停用時則為 `null`。即時資料、已擷取樣本、status、Stop、summary 與 cleanup 不依賴 CSV 輸出。
+
+### 開啟已完成 CSV
 
 Open CSV 按鈕呼叫：
 
@@ -660,7 +740,7 @@ Open CSV 按鈕被停用：
 
 - 等待執行變為 inactive。
 - 確認執行產生了 `csv_path`。
-- 執行完成後重新整理瀏覽器仍可顯示 `Open CSV`，因為後端會保留最新的已完成 CSV 路徑。
+- 執行完成後重新整理瀏覽器仍可顯示 `Open CSV`（開啟 CSV），因為後端會保留最新的已完成 CSV 路徑。
 
 觸發按鈕被隱藏：
 

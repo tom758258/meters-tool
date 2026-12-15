@@ -25,7 +25,7 @@ live Product 支援採精確範圍制。Meters 目前提供一個獨立支援的
 
 不在目前 Product-open matrix 內的要求，包括未知 model、不支援的連線或功能組合，以及硬性安全限制，都會 fail closed。
 
-在 live 模式中，CLI `--model` 與 WebUI `Expected model` 只是 expected-model guard。
+在 live 模式中，CLI `--model` 與 WebUI `Expected model`（預期型號） 只是 expected-model guard。
 runtime driver/profile 由連接儀器 `*IDN?` 決定。selected/detected 不一致會在儀器設定前失敗。
 Dry-run 與 simulator 執行使用 selected/no-hardware planning profile，不查詢實機。
 
@@ -76,10 +76,12 @@ Finite 執行超過 model reading-memory limit 時，也需要該確認，
 VISA backend 支援是精確連線範圍的一部分，而不是 model capability。
 除非介面明確提供另一個受支援 backend，正常 Product 作業使用電腦的 System VISA runtime。
 選用 backend scopes 互相獨立：選擇另一個 backend 不會解鎖未支援的 model、transport、量測或其他 Product 支援。
-WebUI 與 Desktop 可在裝置設定選擇 System VISA（預設）或 PyVISA-py（`@py`）。
+WebUI 與 Desktop 可在 `Device options`（裝置選項）中選擇 System VISA（預設）或 PyVISA-py（`@py`）。
 PyVISA-py 預設安裝並隨 Windows 成品提供，僅支援 34461A TCPIP；
 USB/`@py`、34460A TCPIP 及其他 backend 不在正式支援範圍。
 System VISA 明確載入 `@ivi`；即使設定 `PYVISA_LIBRARY`，也不會自動改用其他 backend。
+
+### PyVISA-py 清理相容性
 
 34461A TCPIP 使用 PyVISA-py 時，`control_ren(6)` 與 `control_ren(0)`
 可能因已知相容性限制而發生 `VisaIOError`。Cleanup 結果會保留原始錯誤；

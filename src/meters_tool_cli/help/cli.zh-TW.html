@@ -64,7 +64,7 @@
 </tr>
 </tbody>
 </table>
-<p>本指南說明 <code>meters-tool.exe</code>。若要使用圖形介面，請在解壓後的發行包資料夾中啟動 <code>meters-tool-webui-launcher.exe</code>（瀏覽器 WebUI）或 <code>Meters Tool.exe</code>（Desktop），再使用該介面的 <code>說明</code>（<code>Help</code>）開啟隨附的離線指南。</p>
+<p>本指南說明 <code>meters-tool.exe</code>。若要使用圖形介面，請在解壓後的發行包資料夾中啟動 <code>meters-tool-webui-launcher.exe</code>（瀏覽器 WebUI）或 <code>Meters Tool.exe</code>（Desktop），再使用該介面的 <code>Help</code>（說明）開啟隨附的離線指南。</p>
 <h2 id="啟動-cli">啟動 CLI</h2>
 <p>使用發佈版本時，請解壓縮 <code>meters-tool-&lt;version&gt;-windows-x64.zip</code>，在解壓後的
 <code>meters-tool-&lt;version&gt;</code> 資料夾中開啟 PowerShell，並檢查 CLI：</p>
@@ -134,7 +134,9 @@ WebUI／Desktop 保留非 Streaming、有限筆數的 Simple 模擬方式。</p>
 <li>確認指令正常退出、CSV 檔案已存在，且 CSV 包含一筆資料列。</li>
 <li>在信任較長期的擷取之前，請將 CSV 數值與前面板讀值進行對比。</li>
 </ol>
+<h3 id="明確指定資源">明確指定資源</h3>
 <p>進行實機擷取時請使用明確的 <code>--resource</code> 值。傳遞 <code>"$env:METER_RESOURCE"</code> 仍會為 CLI 提供明確的資源；請勿依賴腳本或無人值守的工作流程來猜測應使用哪台儀器。</p>
+<h3 id="型號辨識與預期型號">型號辨識與預期型號</h3>
 <p>live 啟動省略 <code>--model</code> 時，連接儀器的 <code>*IDN?</code> 決定 runtime profile。明確指定 <code>--model 34460A</code> 或 <code>--model 34461A</code> 只是 expected-model guard；selected model 絕不會覆寫 IDN-selected profile。<code>--model</code> 也接受穩定 model ID：<code>keysight-34460a</code> 與 <code>keysight-34461a</code>。在 live 模式中，任何 model 值仍只是 expected-model guard，不會解鎖其他支援範圍。live mismatch 會在 setup SCPI 前失敗。dry-run 或 simulator 才由 selected model 選擇 profile，除非 simulator resource 已確定型號，例如 <code>SIM::34460A</code> 或 <code>SIM::34461A</code>。型號名稱由 Core 設定檔邏輯進行標準化與驗證，因此未知的型號會以清楚的驗證錯誤失敗。</p>
 <h2 id="實機支援範圍提醒">實機支援範圍提醒</h2>
 <p>某個 VISA resource 能回應 <code>*IDN?</code> 或出現在 <code>list-resources</code> 中，本身不代表所有型號與 transport/backend 組合都已 Product-open。型號、transport、backend、量測與觸發支援都是精確範圍，且必須符合 Core policy。未列出的組合會 fail closed，而不是透過 <code>--model</code> 或掃描結果被解鎖。</p>
@@ -236,6 +238,7 @@ buffered custom acquisition。</p>
 Custom mode 不使用 <code>--max-samples</code>。</p>
 <p><code>--buffer-drain-size</code> 控制每次從儀器讀值記憶體取回多少筆 buffered readings。
 除非測試程序需要特定 drain size，否則保持未指定即可。</p>
+<h4 id="記憶體限制與資料遺失風險">記憶體限制與資料遺失風險</h4>
 <p>如果 <code>trigger count x sample count</code> 超過該型號的 reading memory，Core 會要求
 明確加入 <code>--allow-buffer-overflow-risk</code> 後才允許 custom run 啟動。這項確認
 <strong>不會</strong>增加儀器記憶體，也不會解除 buffer drain 的硬限制。目前 34461A 的
@@ -244,6 +247,7 @@ reading memory 為 10000 筆，34460A 為 1000 筆；精確的目前限制與支
 <p><strong>允許緩衝區溢位風險，表示明確接受可能不可恢復的資料遺失，不代表保證資料完整。</strong>
 即使總筆數超過讀值記憶體，只要及時排空，仍可能取得所有讀值。
 若擷取填入記憶體的速度超過排空速度，則可能遺失讀值。</p>
+<h4 id="有限與無限採集">有限與無限採集</h4>
 <p>若要持續執行 Custom 採集，請使用 <code>--trigger-count-infinite</code> 取代
 <code>--trigger-count</code>，同時指定 <code>--allow-buffer-overflow-risk</code>，並在需要結束時
 明確停止。此模式會自動啟用溢位監測。
@@ -252,14 +256,17 @@ reading memory 為 10000 筆，34460A 為 1000 筆；精確的目前限制與支
 若已偵測到溢位、監測失敗，
 或最後排空未完成，最終摘要會回報失敗。信任 CSV 前，請檢查
 <code>overflow_detected</code>、<code>final_drain_complete</code> 與 <code>data_integrity</code>。</p>
+<h4 id="等待不足樣本時">等待不足樣本時</h4>
 <p><strong>如果溢位造成讀值遺失，有限 Custom 作業可能在所有預定觸發完成後，仍持續等待不足的樣本。</strong>
 Worker 可能仍能正常回應並接受既有 Stop 指令；持續等待不一定代表程式當機。
 若進度停在預期筆數以下，請使用 Stop 並檢查結果。</p>
+<h4 id="使用資料前的檢查">使用資料前的檢查</h4>
 <p>未啟用監測時，<code>overflow_detected=null</code> 表示沒有監測結果，不表示沒有溢位或資料遺失。
 未監測的作業提前 Stop 後，即使 <code>summary.ok=true</code> 且程序結束碼為 <code>0</code>，擷取仍可能不完整。
 使用資料前，請比較 <code>captured</code> 與 <code>expected_readings</code>，並核對 <code>stop_reason</code>、
 <code>data_integrity</code>、<code>overflow_detected</code>、<code>final_drain_complete</code>、<code>summary.ok</code> 與程序結束碼。</p>
 <p>這些注意事項適用於模擬及實機作業。Simulator 的行為不能證明實體儀器也會出現相同的等待情況。</p>
+<h4 id="外部觸發">外部觸發</h4>
 <p>實機作業只有在實體觸發訊號已連接，且操作人員了解觸發邊緣與延遲設定時，才使用
 <code>external</code> 或 <code>external-custom</code>。硬體觸發逾時是一種保護性的重新準備
 (re-arm) 條件，並非自動代表量測失敗。</p>
