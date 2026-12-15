@@ -244,7 +244,24 @@ Windows ZIP 解壓一次後，即可從單一 `meters-tool-<version>` 目錄執�
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release-acceptance.ps1
 ```
 
-未指定 `-Release` 時使用 `pyproject.toml` 的版本。驗收在未變動的提交上執行完整無硬體測試（含 wrapper）、單次 Release 建置、wheel/sdist/Windows ZIP 與 SHA-256 驗證、乾淨安裝、CLI／Launcher smoke、preflight 及 PlanOnly。通過後會輸出可供發布的版本化產物路徑，但不會自動發布，也不會自動執行 Electron GUI smoke 或實機測試。最後的 `live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight` 只產生計畫，不開啟 VISA。詳細流程見 [測試指南](docs/testing-guidelines.md) 與 [貢獻指南](docs/CONTRIBUTING.md)。
+未指定 `-Release` 時使用 `pyproject.toml` 的版本。驗收預設採用
+`-TestMode Auto`：重用同一 commit 且環境相符的完整無硬體測試證據，否則執行完整測試（含 wrapper）。
+使用 `-TestMode Full` 可強制重新執行完整測試。本機驗收不需要 GitHub Token。
+在 GitHub Actions 中，Auto 可重用同一 commit 通過的完整 Tests 證據；證據不完整或無法取得時
+重新測試，已確認的 CI 失敗則阻擋 Auto 驗收。
+
+兩種入口使用相同發版工具：單一來源快照、單次 Release 建置、版本及 metadata 檢查、
+wheel／sdist 隔離安裝、ZIP 與 SHA-256 驗證、封裝 CLI／Worker／Host／Launcher smoke、
+preflight 及 PlanOnly。不覆蓋既有 Release 輸出目錄。通過後會輸出產物路徑及驗收報告；
+發布前不得重新建置已通過驗收的成品。最後的
+`live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight` 只產生計畫，不開啟 VISA。
+Electron GUI smoke 與實機驗證維持獨立。
+
+手動 **Build Windows** workflow 保留 `bundle`、`desktop`、`release`（預設）及
+`release-acceptance` 四種模式。`test_mode`（Auto／Full）只影響正式驗收。
+所有分支適用相同驗收標準。可選的 `create_draft` 預設為 false，僅 main 的正式驗收通過後，
+重新驗證報告與成品才可建立 Draft。Workflow 不會自動正式發布。
+詳細流程見 [測試指南](docs/testing-guidelines.md) 與 [貢獻指南](docs/CONTRIBUTING.md)。
 
 ## 測試
 

@@ -278,13 +278,29 @@ Git tree:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release-acceptance.ps1
 ```
 
-Without `-Release`, the version comes from `pyproject.toml`. On the unchanged commit,
-acceptance runs the full no-hardware suite (including wrappers), one release build,
-wheel/sdist/Windows ZIP and SHA-256 checks, clean-install, CLI/Launcher smoke, preflight,
-and PlanOnly. It prints the passing artifact path but does not publish a release or
-automatically perform Electron GUI smoke or live-instrument testing. Its final
-`live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight` only generates plans and
-never opens VISA. See [Testing Guidelines](docs/testing-guidelines.md) and
+Without `-Release`, the version comes from `pyproject.toml`. Acceptance defaults to
+`-TestMode Auto`: it reuses complete no-hardware test evidence for the same commit
+and compatible environment, or runs the full suite (including wrappers). Use
+`-TestMode Full` to force a fresh full test run. Local acceptance works without a
+GitHub token. In GitHub Actions, Auto may reuse successful, complete Tests evidence
+for the exact commit; incomplete or unavailable evidence requires fresh tests, and
+a confirmed CI failure blocks Auto acceptance.
+
+Both entry points use the same release tooling: a single source snapshot, one
+release build, version and metadata checks, isolated wheel/sdist installs, ZIP and
+SHA-256 verification, packaged CLI/Worker/Host/Launcher smoke, preflight, and
+PlanOnly. Release output directories are not overwritten. Acceptance prints the
+passing artifact path and a report; the accepted assets must not be rebuilt before
+publication. The final `live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight`
+only generates plans and never opens VISA. Electron GUI smoke and physical tests
+remain separate.
+
+The manual **Build Windows** workflow keeps `bundle`, `desktop`, `release`
+(default), and `release-acceptance` modes. `test_mode` (Auto/Full) applies only to
+release acceptance. All branches use the same acceptance standard. Optional
+`create_draft` defaults to false; it requires passing acceptance on main and
+re-verification of the accepted report and assets. The workflow never publishes
+automatically. See [Testing Guidelines](docs/testing-guidelines.md) and
 [Contributing](docs/CONTRIBUTING.md).
 
 ## Test

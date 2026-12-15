@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       build_mode:
-        description: "Select the existing PowerShell build script"
+        description: "Select Windows build or formal release acceptance"
         type: choice
         required: true
         default: release
@@ -13,6 +13,14 @@ on:
           - desktop
           - release
           - release-acceptance
+      test_mode:
+        description: "Release acceptance test evidence (Auto or Full)"
+        type: choice
+        required: true
+        default: Auto
+        options:
+          - Auto
+          - Full
       create_draft:
         description: "Create GitHub Draft Release (release-acceptance mode only)"
         type: boolean
@@ -30,6 +38,9 @@ jobs:
   build:
     name: Build ${{ inputs.build_mode }}
     runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
     env:
       ACCEPTANCE_OUTPUT_ROOT: .tmp_tests/action-release-acceptance/${{ github.run_id }}-${{ github.run_attempt }}
     outputs:
@@ -82,8 +93,10 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "artifact_name=$artifactName" >> $env:GITHUB_OUTPUT
 
-      - name: Build with existing PowerShell script
+      - name: Build with existing PowerShell entry point
         shell: pwsh
+        env:
+          METERS_RELEASE_CI_TOKEN: ${{ github.token }}
         run: |
           $mode = '${{ inputs.build_mode }}'
           $script = switch ($mode) {
@@ -95,10 +108,18 @@ jobs:
           }
           $scriptArguments = @()
           if ($mode -eq 'release-acceptance') {
-            $scriptArguments = @('-Release', '${{ steps.meta.outputs.version }}', '-OutputRoot', $env:ACCEPTANCE_OUTPUT_ROOT)
+            $scriptArguments = @('-Release', '${{ steps.meta.outputs.version }}', '-OutputRoot', $env:ACCEPTANCE_OUTPUT_ROOT, '-TestMode', '${{ inputs.test_mode }}')
           }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script @scriptArguments
           if ($LASTEXITCODE -ne 0) { throw "$script failed with exit code $LASTEXITCODE" }
+
+      - name: Smoke ordinary Windows bundle or Desktop
+        if: inputs.build_mode == 'bundle' || inputs.build_mode == 'desktop'
+        shell: pwsh
+        run: |
+          $bundle = if ('${{ inputs.build_mode }}' -eq 'bundle') { 'dist/meters-tool' } else { 'dist/desktop/win-unpacked' }
+          & .\.venv\Scripts\python.exe -E -s scripts/release_tool.py smoke --bundle $bundle --work .tmp_tests/action-build-smoke --basic
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged runtime smoke failed.' }
 
       - name: Upload acceptance evidence
         if: ${{ always() && inputs.build_mode == 'release-acceptance' }}
@@ -118,7 +139,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $mode = '${{ inputs.build_mode }}'
           $version = '${{ steps.meta.outputs.version }}'
-          New-Item -ItemType Directory -Force -Path "action-artifacts" | Out-Null
+          if ($mode -ne "release-acceptance") {
+            New-Item -ItemType Directory -Path "action-artifacts" | Out-Null
+          }
           switch ($mode) {
             'bundle' {
               $source = "dist/meters-tool"
@@ -133,42 +156,17 @@ jobs:
               Copy-Item -Path "$source/*" -Destination $staging -Recurse -Force
               Compress-Archive -LiteralPath $staging -DestinationPath "action-artifacts/meters-tool-desktop-windows-x64.zip"
             }
-            { $_ -in @('release', 'release-acceptance') } {
+            'release' {
               $source = "release/$version"
-              if ($mode -eq 'release-acceptance') {
-                $reports = @(Get-ChildItem -Path "$env:ACCEPTANCE_OUTPUT_ROOT/*/*/report.json" -File)
-                if ($reports.Count -ne 1) { throw "Expected exactly one report from this acceptance run" }
-                $report = Get-Content -Raw -LiteralPath $reports[0].FullName | ConvertFrom-Json
-                $head = (git rev-parse HEAD).Trim()
-                if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw "Checkout HEAD does not match the Action commit" }
-                if (
-                  $report.status -ne 'passed' -or
-                  $report.package_version -ne $version -or
-                  $report.target_release -ne $version -or
-                  $report.git_head -cne $head -or
-                  $report.final_git_head -cne $head
-                ) { throw "Acceptance report did not pass for this version and commit" }
-                $source = $report.final_release_dir
-              }
-              if (-not (Test-Path -LiteralPath $source -PathType Container)) { throw "Missing release directory: $source" }
-              $expected = @(
-                "meters-tool-$version-windows-x64.zip",
-                "meters_tool-$version-py3-none-any.whl",
-                "meters_tool-$version.tar.gz",
-                "checksums.txt"
-              )
-              foreach ($name in $expected) {
-                if (-not (Test-Path -LiteralPath (Join-Path $source $name) -PathType Leaf)) {
-                  throw "Missing release file: $name"
-                }
-              }
-              if ($mode -eq 'release-acceptance') {
-                $entries = @(Get-ChildItem -LiteralPath $source -Force)
-                if ($entries.Count -ne 4 -or @($entries | Where-Object { $_.PSIsContainer -or $_.Name -notin $expected }).Count -ne 0) {
-                  throw "Accepted release directory must contain exactly the four expected files"
-                }
-              }
-              Copy-Item -Path "$source/*" -Destination "action-artifacts" -Force
+              & .\.venv\Scripts\python.exe -E -s scripts/release_tool.py verify-assets --directory $source --version $version
+              if ($LASTEXITCODE -ne 0) { throw 'Release asset verification failed.' }
+              Copy-Item -Path "$source/*" -Destination "action-artifacts"
+              & .\.venv\Scripts\python.exe -E -s scripts/release_tool.py verify-assets --directory action-artifacts --version $version
+              if ($LASTEXITCODE -ne 0) { throw 'Staged release assets differ.' }
+            }
+            'release-acceptance' {
+              & .\.venv\Scripts\python.exe -E -s scripts/release_tool.py stage --output-root $env:ACCEPTANCE_OUTPUT_ROOT --destination action-artifacts --version $version --commit $env:GITHUB_SHA
+              if ($LASTEXITCODE -ne 0) { throw 'Acceptance asset staging failed.' }
             }
           }
           Get-ChildItem action-artifacts | Select-Object Name,Length
@@ -201,7 +199,26 @@ jobs:
           name: ${{ needs.build.outputs.artifact_name }}
           path: release-assets
 
-      - name: Check release tag is unused
+      - name: Download acceptance evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}-evidence
+          path: acceptance-evidence
+
+      - name: Verify downloaded assets and acceptance report
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t reports < <(find acceptance-evidence -type f -name report.json -print0)
+          if (( ${#reports[@]} != 1 )); then
+            echo "::error::Expected exactly one acceptance report."
+            exit 1
+          fi
+          python -E -s scripts/release_tool.py verify-assets --directory release-assets --version "$VERSION" --report "${reports[0]}" --commit "$GITHUB_SHA"
+
+      - name: Check current main and unused release tag
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
@@ -209,13 +226,25 @@ jobs:
         run: |
           set -euo pipefail
           tag="v${VERSION}"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::Release $tag already exists; refusing to overwrite."
+          main="$(git ls-remote --exit-code origin refs/heads/main)"
+          if [[ "$main" != "$GITHUB_SHA"$'\t'refs/heads/main ]]; then
+            echo "::error::main no longer matches the accepted commit."
             exit 1
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
-            echo "::error::Tag $tag already exists; refusing to reuse it."
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          if grep -Fxq -- "$tag" <<< "$tags"; then
+            echo "::error::Release $tag already exists."
             exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "::error::Tag $tag already exists."
+            exit 1
+          else
+            status=$?
+            if [[ "$status" != 2 ]]; then
+              echo "::error::Could not confirm tag availability."
+              exit 1
+            fi
           fi
 
       - name: Create Draft Release (never publish automatically)

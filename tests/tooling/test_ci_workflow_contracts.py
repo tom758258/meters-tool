@@ -39,6 +39,7 @@ def test_ci_separates_windows_validation_and_real_packaging_from_release_accepta
         "detect-validation-changes:",
         "windows-validation:",
         "windows-packaging-smoke:",
+        "release-acceptance-validation:",
     ):
         assert f"  {job}" in workflow
     assert "needs: detect-validation-changes" in workflow
@@ -51,6 +52,8 @@ def test_ci_separates_windows_validation_and_real_packaging_from_release_accepta
     assert "tests/packaging/test_release_acceptance.py" in workflow
     assert '-m "not hardware and windows_powershell"' in workflow
     assert "-m frontend_node" in workflow
+    assert "Full release test evidence" in workflow
+    assert "scripts/release_tool.py smoke" in workflow
 
 
 def test_path_filters_cover_safety_changes_without_building_for_simple_docs():
@@ -71,16 +74,23 @@ def test_path_filters_cover_safety_changes_without_building_for_simple_docs():
         "scripts/_validation_helpers.ps1": (True, False, False),
         "scripts/live-cli-check.ps1": (True, False, False),
         "scripts/check_text_hygiene.py": (False, False, False),
-        "scripts/release-acceptance.ps1": (True, False, False),
+        "scripts/release-acceptance.ps1": (True, True, True),
+        "scripts/release_tool.py": (True, True, True),
+        "scripts/release_artifacts.py": (True, True, True),
+        "scripts/release_test_evidence.py": (True, True, True),
+        "scripts/desktop_bundle_smoke.py": (True, True, True),
         "scripts/build_desktop.ps1": (False, True, False),
-        "scripts/build_release.ps1": (False, True, True),
+        "scripts/build_release.ps1": (True, True, True),
         "scripts/meters-tool-windows.spec": (False, True, False),
         "tests/cli/test_live_artifact_privacy.py": (True, False, False),
         "tests/packaging/test_validation_helpers.py": (True, False, False),
         "tests/packaging/test_release_acceptance.py": (True, False, False),
+        "tests/packaging/test_release_artifacts.py": (True, False, False),
+        "tests/packaging/test_release_test_evidence.py": (True, False, False),
         "docs/help/README.md": (False, True, False),
         "pyproject.toml": (True, True, True),
         ".github/workflows/tests.yml": (True, True, False),
+        ".github/workflows/build-windows.yml": (True, True, True),
     }
     for path, flags in expected.items():
         actual = tuple(affected(filters, path, category) for category in filters)

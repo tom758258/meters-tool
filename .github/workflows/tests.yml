@@ -40,10 +40,14 @@ jobs:
               - 'scripts/live-cli-check.ps1'
               - 'scripts/preflight-cli.ps1'
               - 'scripts/release-acceptance.ps1'
+              - 'scripts/build_release.ps1'
+              - 'scripts/release_*.py'
+              - 'scripts/desktop_bundle_smoke.py'
+              - '.github/workflows/build-windows.yml'
               - 'tests/cli/test_cli_wrappers.py'
               - 'tests/cli/test_live_artifact_privacy.py'
               - 'tests/packaging/test_validation_helpers.py'
-              - 'tests/packaging/test_release_acceptance.py'
+              - 'tests/packaging/test_release*.py'
               - 'pyproject.toml'
               - 'uv.lock'
               - '.github/workflows/tests.yml'
@@ -51,6 +55,9 @@ jobs:
               - 'src/**'
               - 'desktop/**'
               - 'scripts/build*.ps1'
+              - 'scripts/release-acceptance.ps1'
+              - 'scripts/release_*.py'
+              - 'scripts/desktop_bundle_smoke.py'
               - 'scripts/meters-tool-windows.spec'
               - 'scripts/generate_help.py'
               - 'docs/help/**'
@@ -60,6 +67,9 @@ jobs:
               - '.github/workflows/build-windows.yml'
             release_layout:
               - 'scripts/build_release.ps1'
+              - 'scripts/release-acceptance.ps1'
+              - 'scripts/release_*.py'
+              - 'scripts/desktop_bundle_smoke.py'
               - 'desktop/package.json'
               - 'desktop/package-lock.json'
               - 'pyproject.toml'
@@ -99,7 +109,7 @@ jobs:
           PUSH_SHA: ${{ github.sha }}
         run: python scripts/check_changed_whitespace.py
       - name: Run Ruff
-        run: ./.venv/bin/python -m ruff check src tests
+        run: ./.venv/bin/python -m ruff check src tests scripts/release_tool.py scripts/release_artifacts.py scripts/release_test_evidence.py scripts/desktop_bundle_smoke.py
       - name: Check WebUI JavaScript syntax
         run: |
           set -euo pipefail
@@ -279,17 +289,30 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - uses: actions/setup-node@v6
+        if: github.event_name == 'push'
+        with:
+          node-version: '22'
       - name: Install uv
         run: python -m pip install --upgrade uv
       - name: Install packages
         run: uv sync --python 3.13 --all-extras --locked --link-mode=copy
       - name: Prepare pytest temp root
         run: python -c "from pathlib import Path; Path('.tmp_tests').mkdir(parents=True, exist_ok=True)"
-      - name: Run release acceptance script contracts
+      - name: Run release tooling contracts
+        if: github.event_name == 'pull_request'
         run: >-
           .\.venv\Scripts\python.exe -m pytest -q -rs
           --basetemp .tmp_tests/ci-release-script-contracts
           tests/packaging/test_release_acceptance.py
+          tests/packaging/test_release_artifacts.py
+          tests/packaging/test_release_test_evidence.py
+      - name: Full release test evidence
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: >-
+          .\.venv\Scripts\python.exe -E -s -m pytest tests -q -rs
+          -m "not hardware" -p no:cacheprovider
+          --basetemp .tmp_tests/ci-release-full-tests
 
   windows-packaging-smoke:
     name: Windows packaging smoke
@@ -322,34 +345,12 @@ jobs:
           RELEASE_LAYOUT: ${{ needs.detect-validation-changes.outputs.release_layout }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $bundle = 'dist/desktop/win-unpacked'
+          $python = '.\.venv\Scripts\python.exe'
           if ($env:RELEASE_LAYOUT -eq 'true') {
-            $versionMatch = [regex]::Match((Get-Content -Raw pyproject.toml), '(?m)^version\s*=\s*"([^"]+)"')
-            if (-not $versionMatch.Success) { throw 'Cannot determine package version.' }
-            $version = $versionMatch.Groups[1].Value
-            $releaseRoot = Join-Path '.tmp_tests/ci-packaging-smoke/release' $version
-            $zip = Join-Path $releaseRoot "meters-tool-$version-windows-x64.zip"
-            if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'Release Windows ZIP is missing.' }
-            foreach ($file in @("meters_tool-$version-py3-none-any.whl", "meters_tool-$version.tar.gz", 'checksums.txt')) {
-              if (-not (Test-Path -LiteralPath (Join-Path $releaseRoot $file) -PathType Leaf)) { throw "Missing release file: $file" }
-            }
-            $expanded = '.tmp_tests/ci-packaging-smoke/expanded'
-            New-Item -ItemType Directory -Path $expanded -Force | Out-Null
-            Expand-Archive -LiteralPath $zip -DestinationPath $expanded -Force
-            $bundle = Join-Path $expanded "meters-tool-$version"
+            $version = (& $python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])").Trim()
+            if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'Cannot determine package version.' }
+            & $python -E -s scripts/release_tool.py smoke --directory ".tmp_tests/ci-packaging-smoke/release/$version" --work .tmp_tests/ci-packaging-smoke/verification
+          } else {
+            & $python -E -s scripts/release_tool.py smoke --bundle dist/desktop/win-unpacked --work .tmp_tests/ci-packaging-smoke/verification --basic
           }
-          foreach ($name in @('Meters Tool.exe', 'meters-tool.exe', 'meters-tool-webui-host.exe', 'meters-tool-webui-launcher.exe')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $bundle $name) -PathType Leaf)) { throw "Missing executable: $name" }
-          }
-          foreach ($path in @('_internal/meters_tool_cli/help/cli.html', '_internal/meters_tool_webui/static/help/webui.html', '_internal/meters_tool_webui/static/index.html')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $bundle $path) -PathType Leaf)) { throw "Missing packaged asset: $path" }
-          }
-          if (Test-Path -LiteralPath (Join-Path $bundle 'resources/backend')) { throw 'Unexpected duplicate Python backend.' }
-          & (Join-Path (Resolve-Path $bundle).Path 'meters-tool.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged CLI --version failed.' }
-          & (Join-Path (Resolve-Path $bundle).Path 'meters-tool.exe') --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged CLI --help failed.' }
-          & .\.venv\Scripts\python.exe scripts/smoke_cli_user_guide.py --exe (Join-Path (Resolve-Path $bundle).Path 'meters-tool.exe') --help-root (Join-Path (Resolve-Path $bundle).Path '_internal/meters_tool_cli/help') --language-option=--lang
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged CLI User Guide smoke failed.' }
-          & (Join-Path (Resolve-Path $bundle).Path 'meters-tool-webui-launcher.exe') --self-test
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged Launcher --self-test failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged runtime smoke failed.' }
