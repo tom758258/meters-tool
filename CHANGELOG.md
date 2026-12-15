@@ -1,12 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- Simple simulation can run until Stop without a sample limit in CLI,
-  WebUI, and Desktop, with or without Streaming. Explicit limits remain supported.
-- Improves bilingual documentation and Help readability and UI terminology.
-- Refreshes Desktop application icons.
-
 ## v4.0.0
 
 - **Breaking:** Migrates Worker v2-only to v3-only under Common Contract `3.0`.
@@ -19,6 +12,8 @@
 - Adds opt-in run-bound Streaming through `--streaming --json`, with stream
   readiness and termination reporting. Streaming defaults to no CSV unless
   `--csv PATH` is supplied.
+- Simple simulation can run until Stop without a sample limit in CLI,
+  WebUI, and Desktop, with or without Streaming. Explicit limits remain supported.
 - Adds Infinite Custom acquisition and overflow controls for supported scopes,
   improves completion and data-integrity reporting, and preserves buffered
   readings and stop requests across failure and shutdown paths.
@@ -32,7 +27,7 @@
   and visual clarity.
 - Updates release acceptance for Worker v3-only while retaining artifact,
   SHA-256, clean-tree, and unchanged-HEAD checks. Expands no-hardware coverage
-  and refreshes bilingual documentation and bundled Help.
+  and improves bilingual documentation and bundled Help readability and UI terminology.
 - Updates the Desktop Electron runtime from 43.3.0 to 43.9.0 to bug fixes.
 
 ## v3.1.2
