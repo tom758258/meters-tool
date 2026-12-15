@@ -156,6 +156,8 @@ Try a safe CLI simulator run without hardware:
   --status-format jsonl
 ```
 
+### Start WebUI
+
 Start the WebUI console server:
 
 ```powershell
@@ -172,6 +174,8 @@ The Launcher binds only to local loopback, searches up to 100 ports starting at 
 waits for the WebUI capabilities identity, and opens the browser. Use `--port 9000` for a
 fixed port or `--port 9000 --auto-port` to search from `9000`.
 
+### Desktop development
+
 For Desktop shell development, start Electron from `desktop/`:
 
 ```powershell
@@ -182,6 +186,8 @@ npm start
 
 Desktop development reuses the private FastAPI/WebUI host through the repository `.venv`;
 Electron adds no separate frontend.
+
+### Live VISA backends
 
 Live sessions default to System VISA via `pyvisa.ResourceManager("@ivi")`. CLI can select PyVISA-py with
 `--visa-library "@py"`; WebUI/Desktop offer it under Device options > VISA Backend. There
@@ -321,6 +327,7 @@ If Windows temporary-directory permissions block pytest, use `.tmp_tests`:
 
 ## Documentation
 
+* [Documentation Style Guide](docs/documentation-style.md)
 * [Changelog](CHANGELOG.md)
 * [Core README](docs/core/README.md)
 * [Supported Models](docs/core/supported-models.md)

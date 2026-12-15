@@ -1,0 +1,33 @@
+# Documentation Style Guide
+
+Write for the reader's task. Preserve precise information rather than shortening at the expense of meaning.
+
+| Document | Primary purpose |
+| --- | --- |
+| Root README | Overview, setup, quick start and documentation links |
+| USER_GUIDE | Operator tasks, settings, results, troubleshooting and essential safety |
+| Component README | Engineering behavior, API/CLI reference, development and validation |
+| Supported Models | Exact support scope and instrument limits |
+| Contracts and architecture | Authoritative interface and ownership definitions |
+
+## Choose a useful structure
+
+- Use short paragraphs for a single idea; two to four sentences is a guideline, not a hard limit.
+- Use meaningful subheadings when a section contains different tasks or rules.
+- Use numbered procedures for ordered actions and bullets for independent conditions.
+- Use tables for comparisons, options and defaults; split large tables by purpose and move long exceptions outside cells.
+- Use examples, diagrams or screenshots only when they explain something difficult to understand from text alone. Keep essential instructions available as text.
+- Put safety warnings next to the relevant action. Do not hide them in collapsed content.
+- Preserve exact commands, field names, numeric limits, conditions and distinctions between no-hardware and live behavior.
+
+## UI terminology
+
+Use the current [English catalog](../src/meters_tool_webui/static/locale_en.js), [Traditional Chinese catalog](../src/meters_tool_webui/static/locale_zh_tw.js), and actual control bindings as the source of truth. Use English followed by the actual Traditional Chinese label in parentheses in Traditional Chinese guides, especially in tables, procedures, control paths and first mentions within a section. Later prose may use the Chinese label alone. If the localized label already contains the English or canonical token, avoid duplicating it unnecessarily.
+
+Distinguish UI labels from canonical values. For example, the trigger option `Immediate custom`（立即自訂） uses the value `immediate-custom`. Keep command flags, API and JSON/CSV fields, SCPI commands, raw diagnostics, model IDs and units unchanged. Keep names that are not localized (including Windows Launcher controls) as displayed; explain their meaning if needed. Do not maintain a second translation catalog in documentation. See [Localization Contract](webui/localization-contract.md).
+
+## Review and synchronize
+
+Keep English and Traditional Chinese meaning and organization aligned. Preserve existing public heading anchors where practical; check links after changing headings. Avoid duplicate sources of truth or prose-specific tests.
+
+The [Help maintenance instructions](help/README.md) define generation and runtime ownership. Use supported Markdown structures for offline Help, verify rendering and links, and regenerate affected runtime assets rather than editing generated HTML. Follow [Testing Guidelines](testing-guidelines.md) and report any verification that was not run.

@@ -23,6 +23,16 @@ codes, existing response fields, form values, support policy, instrument
 runtime, and JSON/JSONL schemas remain unchanged; CSV adds Data/Full formats and optional time columns. Traditional Chinese
 catalog terminology and browser presentation use the shared label layout.
 
+## Quick navigation
+
+- [Resource scanning](#resource-scanning)
+- [Measurement modes](#measurement-modes)
+- [Trigger modes](#trigger-modes)
+- [Live data](#live-data)
+- [CSV output](#csv-output-select-and-open-csv)
+- [HTTP API](#http-api-summary)
+- [Troubleshooting](#troubleshooting)
+
 ## Purpose
 
 The WebUI adapter provides a local FastAPI and browser interface around the
@@ -237,7 +247,7 @@ Main areas:
   model limits, and transport/backend scope status from `/api/capabilities`.
   This is operator-facing visibility only; Core still rejects unsupported
   direct backend submissions through the support policy and runner final gate.
-- Status strip: `State`, `Captured`, `Errors`, and `CSV`.
+- Status strip: `State`, `Sample`, `Errors`, and `CSV`.
 - Action buttons: `Start`, `Trigger`, `Stop`, and `Open CSV`.
 - Collapsible setup panels for device/resource setup, run configuration,
   output settings, measurement settings, trigger settings, Live data, and status details.
@@ -321,64 +331,81 @@ The WebUI allows only one active run per backend process.
 
 ## Resource Scanning
 
+### Scan workflow
+
 `Scan Device` calls:
 
 ```text
 GET /api/resources?verify=true&live_only=true
 ```
 
-The backend uses Core resource listing behavior. With verification enabled, it
-opens each candidate resource and queries `*IDN?`. With `live_only=true`, it
-returns only resources that respond as live devices.
+1. Core lists candidate VISA resources.
+2. With verification enabled, it opens each candidate and queries `*IDN?`.
+3. With `live_only=true`, only resources responding as live devices are returned.
+4. Selecting a result copies it into `VISA resource`. A known resource can also be entered manually.
 
-Verified scan results include nullable model metadata when the returned IDN
-matches a supported Core profile. A 34460A IDN returns
-`instrument_model: "34460A"` and `instrument_model_id:
-"keysight-34460a"`; a 34461A IDN returns the corresponding `34461A` and
-`keysight-34461a` values. The nested `matched_profile` includes `vendor`,
-`model`, and `model_id`. Unknown or empty live IDNs remain in the resource list
-with `instrument_model`, `instrument_model_id`, and `matched_profile` set to
-null, so the backend never guesses a detected identity from the fallback
-capability profile.
+### Model identification
 
-Selecting a live resource copies it into the `VISA resource` input. When the
-scan inferred a supported model and `Expected model` remains Auto-detect, the
-browser may reload `/api/capabilities?model=<model>` for display options, but it
-leaves `Expected model` on Auto-detect. Start always performs a fresh backend
-IDN preflight.
+Verified scans return nullable model metadata:
 
-The user can still type a resource manually and can require a specific Expected
-model from `Device options` after scanning.
+| IDN match | `instrument_model` | `instrument_model_id` | `matched_profile` |
+| --- | --- | --- | --- |
+| 34460A | `34460A` | `keysight-34460a` | Profile metadata |
+| 34461A | `34461A` | `keysight-34461a` | Profile metadata |
+| Unknown or empty live IDN | `null` | `null` | `null` |
 
-WebUI and Desktop expose System VISA (default) and bundled PyVISA-py (`@py`)
-in Device options. `GET /api/resources` accepts an optional `visa_library`
-query; `POST /api/runs` and `POST /api/plan` accept the same field. Only null
-or empty (System VISA) and `@py` are accepted; unknown selectors return 422.
-Scan and verification pass the selector to Core. Live support remains limited
-to the exact Product-open matrix in [Supported Models](../core/supported-models.md).
-System VISA explicitly loads `@ivi`, avoiding PyVISA's automatic `@py` fallback.
-For exact connection scopes, 34461A supports USB/system-VISA and LAN/TCPIP
-through System VISA, plus LAN/TCPIP with `@py`; 34460A supports USB/system-VISA
-only. Unsupported combinations remain closed.
+A matched profile includes `vendor`, `model`, and `model_id`. Unknown or empty live IDNs remain listed; the backend never infers identity from the fallback capability profile.
 
-Backend changes invalidate scan metadata and pending scan/capability responses,
-clear the resource address, and recalculate feature availability. The selector
-is locked during pending Start/Preview and active runs. Simulation and Dry-run
-remain hardware-free and retain their planning-model behavior.
+- With `Expected model` on `Auto-detect`, a recognized scan result may reload `/api/capabilities?model=<model>` for display without changing the expected model.
+- The user can require a specific model in `Device options` after scanning.
+- `Start` always performs a fresh backend IDN preflight.
 
-`supported_devices[].backend_connections` adds a Core-derived mapping from
-backend scope to Product-open USB/TCPIP connections. Existing `connections`
-remains the System VISA list for compatibility. The Supported devices panel's
-independent segmented control filters only this metadata; opening it initializes
-the filter from the selected communication backend. It displays Model and
-Connections and does not alter the run form's `visa_library`.
+### VISA backend selection
 
-`live_validated_full_suite` and `transport_pending` are Core-owned machine-readable
-statuses. The WebUI does not expose validation mode; normal browser starts only allow
-Product-open scopes and features, while non-Product-open scopes and features remain
-blocked. The browser disables product-unavailable feature options, but that state is
-UX only; Core validation, the support policy gate, and the `run_start_session()` final
-gate remain the safety boundary for forged or stale requests.
+WebUI and Desktop expose System VISA (default) and bundled PyVISA-py (`@py`) in `Device options`. System VISA explicitly loads `@ivi`, avoiding PyVISA's automatic `@py` fallback.
+
+| Connection | 34460A | 34461A |
+| --- | --- | --- |
+| USB / System VISA (USB/system-VISA) | Open for registered features | Open |
+| LAN/TCPIP / System VISA | Not open | Open |
+| LAN/TCPIP / PyVISA-py (`@py`) | Not open | Open |
+| USB / PyVISA-py (`@py`) | Not open | Not open |
+
+This is a connection summary only. Exact model, measurement, trigger and feature support is governed by [Supported Models](../core/supported-models.md). Other combinations remain closed.
+
+### API parameters and metadata
+
+| Endpoint | Optional `visa_library` location |
+| --- | --- |
+| `GET /api/resources` | Query |
+| `POST /api/runs` | Payload |
+| `POST /api/plan` | Payload |
+
+| Selector | Behavior |
+| --- | --- |
+| Unset, `null`, or empty | System VISA |
+| `@py` | PyVISA-py |
+| Other values | HTTP 422 |
+
+Scan and verification pass the selector to Core. `supported_devices[].backend_connections` maps backend scope to Core-derived Product-open USB/TCPIP connections. Existing `connections` remains the System VISA list for compatibility.
+
+### Backend changes and supported devices panel
+
+Changing the communication backend:
+
+- Invalidates scan metadata and pending scan/capability responses.
+- Clears the resource address.
+- Recalculates feature availability.
+
+The selector is locked during pending Start/Preview and active runs. Simulation and Dry-run remain hardware-free and retain their planning-model behavior.
+
+The `Supported devices` panel's independent segmented control filters only the Model and Connections metadata. Opening it initializes the filter from the selected communication backend; it does not alter the run form's `visa_library`.
+
+### Validation and safety
+
+`live_validated_full_suite` and `transport_pending` are Core-owned machine-readable statuses. WebUI does not expose validation mode. Normal browser starts allow only Product-open scopes and features.
+
+**Important:** A successful scan does not authorize live acquisition. Disabled browser options are UX guidance only; Core validation, the support policy gate, and the `run_start_session()` final gate remain the safety boundary for forged or stale requests.
 
 ## Measurement Modes
 
@@ -399,6 +426,8 @@ In Auto-detect mode, capability controls and support summaries use that
 fallback capability view until Start or Scan detects IDN. This display context
 does not select the live driver; live runs still use the detected IDN-selected
 profile as the runtime driver.
+
+### Model identity fields
 
 Model identity metadata is additive; existing model fields keep their current
 values and meanings:
@@ -422,6 +451,8 @@ capability profile: `display_model` remains `Auto-detect`,
 unresolved while adding `fallback_profile_id: "keysight-34461a"`. This fallback
 ID does not mean that a live instrument has been detected. Explicit profile
 queries keep both fallback fields null.
+
+### Support summary and localization
 
 `support_summary` preserves its existing English presentation fields and adds
 the following sibling semantic-key metadata:
@@ -449,6 +480,8 @@ Canonical model names remain valid for normal use, and stable model IDs are
 also accepted profile lookup inputs. A selected model remains an expected-model
 guard; the profile detected from live `*IDN?` remains the runtime driver. Model
 IDs do not represent support status or lifecycle state.
+
+### Feature support metadata
 
 `/api/capabilities` also includes additive support metadata. Every exact live
 connection scope keeps its existing `validation_status`, `transport_scope`,
@@ -686,6 +719,8 @@ one PC fetch share a single writer-arrival timestamp; subsequent rows in the
 same batch have interval zero. These are PC receipt times, not instrument ADC
 timestamps.
 
+### Output request and defaults
+
 CSV output is enabled by default. The browser sends the optional
 `csv_enabled` boolean in `POST /api/runs`; omitted values default to `true` for
 older API callers. Optional `csv_format` defaults to `data` and
@@ -694,6 +729,8 @@ need to send these fields. With `csv_enabled=true`, an optional `csv` path selec
 output file and omission uses the default timestamped path. With
 `csv_enabled=false`, the backend ignores any residual `csv` value and Core does
 not create a CSV writer, file, or CSV-only parent directory.
+
+### Select a folder
 
 The `CSV path` field also has a `Select` button. It calls:
 
@@ -736,6 +773,8 @@ Frontend behavior:
 Current/latest run status includes `csv_enabled`. Its `csv_path` is the resolved
 path string when CSV is enabled and `null` when disabled. Live data, captured
 samples, status, Stop, summary, and cleanup do not depend on CSV output.
+
+### Open a completed CSV
 
 The Open CSV button calls:
 

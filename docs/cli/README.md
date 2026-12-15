@@ -1,5 +1,14 @@
 # Meters Tool CLI
 
+## Quick navigation
+
+- [CLI validation scripts](#cli-validation-scripts)
+- [Command reference](#command-reference)
+- [start-trigger-record options](#start-trigger-record-options)
+- [Examples](#examples)
+- [CSV output](#csv-output)
+- [Troubleshooting](#troubleshooting)
+
 ## Documentation Set
 
 - [CLI User Guide](USER_GUIDE.md) - operator workflow and common setting guidance.
@@ -429,6 +438,8 @@ software trigger, software timer, and finite/infinite immediate/software Custom.
 Streaming cases use monitoring alone; this suite does not deliberately induce
 overflow or repeat the full measurement matrix.
 
+##### Event ordering and trigger admission
+
 The harness reads JSONL while the worker runs. Ready is not Active. The first
 software trigger and the external-trigger prompt are gated by observed Active
 and a correlated HTTP status response without a known failure or stopping state.
@@ -441,11 +452,15 @@ snapshots are not atomic, so identical instantaneous states are not required.
 Fast finite cases may finish before HTTP status can be queried; HTTP correlation
 is required for cases using harness triggers or planned Stop.
 
+##### Planned Stop and final results
+
 Infinite Custom uses planned Stop 3 seconds after observed Active for IMM/BUS,
 and 10 seconds for EXT. Required samples, final drain, data integrity, run IDs,
 CSV counts and exit code must match the case. After Summary the harness continues
 to drain output through EOF and waits for process exit. It records cleanup
 messages without treating them as proof that instrument close succeeded.
+
+##### Deadlines and failure handling
 
 Active has a 15-second deadline. The run watchdog is 45 seconds, or 60 seconds
 for simple external acquisition. HTTP clients use a 1-second request timeout and
@@ -455,6 +470,8 @@ Output draining is also bounded. Forced termination always fails and marks
 cleanup unconfirmed; subsequent cases stop and the operator must check the
 instrument before continuing. Missing triggers, terminal events or cleanup
 evidence cannot pass.
+
+##### Excluded and unverified observations
 
 The nondeterministic live Stop Before Active race is excluded from this suite
 and reported as `not_run`. No-hardware tests check the harness's acceptance of a
@@ -781,37 +798,19 @@ after that many successful timed samples.
 
 ## `start-trigger-record` Options
 
+### Connection and session
+
 | Option | Required | Default | Description |
 | --- | --- | --- | --- |
 | `--resource RESOURCE` | Yes | None | VISA resource string, for example USB or TCPIP HiSLIP. |
 | `--model MODEL`, `--instrument-model MODEL` | No | auto for live; required for non-deterministic dry-run/simulate | Accepts a canonical model token or registered stable model ID. It is an expected-model guard for live runs and a planning profile selector for dry-run/simulate. Core profile logic normalizes and validates values such as `34460A`, `34461A`, `keysight-34460a`, and `keysight-34461a`. |
 | `--visa-library TEXT`, `--backend TEXT` | No | system default | Optional installed-environment PyVISA library/backend argument, such as `@py`. The backend package must be installed and loadable. Dry-run and simulator runs accept the option but do not open VISA. |
-| `--csv PATH` | No | Disabled with Streaming; otherwise `data/YYYY-MM-DD-HH-MM-SS.csv` | Explicit CSV output path. Empty or whitespace-only paths are rejected with exit code `2`, including dry-run. Without Streaming, omission creates a UTC+8 timestamped file under `data`. Parent directories are created only when CSV is enabled. |
-| `--no-csv` | No | Off | Disable CSV output for this run when an external orchestrator persists JSONL `sample` events. Mutually exclusive with `--csv`. |
-| `--csv-format full\|data` | No | `data` | `data` writes timestamp, value and unit; `full` preserves the old 10-column CSV with trigger and measurement metadata. |
-| `--csv-time-columns elapsed,delta` | No | None | Add one or both relative timing columns in seconds with 3 decimal places. |
-| `--status-format text\|jsonl` | No | `text` | Runtime status output format. `jsonl` emits one JSON object per line for agent callers. |
-| `--dry-run` | No | Off | Validate arguments and print the planned measurement, SCPI, read path, and cleanup contract without opening VISA, writing CSV, or starting the HTTP server. |
-| `--simulate` | No | Off | Run against a deterministic simulated instrument backend instead of opening a real VISA session. Non-streaming Simple simulation requires finite `--max-samples`. With `--simulate --streaming --json`, Simple modes may omit it to run without a hidden sample cap, or specify it to finish naturally. For infinite Streaming, the user or Orchestrator must arrange the existing Stop. |
-| `--json` | No | Off | Alias for `--status-format jsonl`. |
-| `--streaming` | No | Off | Select Run-bound Streaming; requires JSONL. CSV is disabled unless `--csv PATH` is explicit. |
 | `--timeout-ms N` | No | `5000` | VISA session timeout in milliseconds. Supported range: `100` to `600000`. |
-| `--trigger-timeout-ms N` | No | `10000` | External/custom trigger wait timeout. Supported range: `500` to `600000`. Timeout re-arms hardware mode and is not itself a capture error. Values that are too short for the expected external edge timing will repeatedly re-arm instead of capturing. |
-| `--sw-trigger-port N` | No | `8765` | Local HTTP port for `/command`, `/stop`, and `/status`. Use `0` to let the server choose a port, or use `1024` to `65535`. |
-| `--sw-min-interval-ms N` | No | `0` | Minimum interval between accepted software triggers. Use `0` to disable rate limiting, or use `50` to `600000`. |
-| `--sw-queue-max N` | No | `0` | Maximum queued software triggers. Supported range: `0` to `10000`; `0` uses the default safety cap. |
-| `--trigger-mode software\|external\|immediate\|immediate-custom\|software-custom\|external-custom` | No | `software` | Select exactly one acquisition mode. Supported choices are profile-specific; 34460A base profile excludes `external` and `external-custom`. |
-| `--max-samples N` | Simple modes only | None | Stop simple modes automatically after N successful samples. Supported range: `1` to `1000000`. Not valid with custom modes. |
-| `--trigger-count N` | Custom modes only | None | Instrument trigger count. Supported range: `1` to `1000000`. Required for finite custom modes; mutually exclusive with `--trigger-count-infinite`. |
-| `--trigger-count-infinite` | Custom modes only | Off | Run until Stop or an error. Requires `--sample-count` and `--allow-buffer-overflow-risk`; enables overflow monitoring. |
-| `--monitor-overflow` | Custom modes only | Off | Monitor reading-memory overflow; automatically enabled for Infinity or Stop on overflow. |
-| `--stop-on-overflow` | Custom modes only | Off | Stop when overflow is detected. |
-| `--sample-count N` | Custom modes only | None | Instrument sample count per trigger. Supported range: `1` to `1000000`. Required with custom modes; not valid with simple modes. |
-| `--timer-interval-s SECONDS` | No | None | Enable fixed-delay software timer capture. Supported range: `0.5` to `86400` seconds. Valid only with `--trigger-mode software`; also valid when `--trigger-mode` is omitted because software is the default. May be combined with `--max-samples` for bounded timer runs. |
-| `--buffer-drain-size N` | Custom modes only | None | Maximum readings to remove per buffer drain. Supported range: `1` to `10000`, capped by the instrument profile reading memory. Advanced option valid only with custom modes; does not change `TRIG:COUNT`, `SAMP:COUNT`, or instrument reading memory capacity. |
-| `--allow-buffer-overflow-risk` | No | Off | Allow custom modes to request more readings than the selected profile reading memory. This depends on draining readings fast enough and may lose data or produce SCPI errors. It does not allow unsupported ranges, terminals, trigger modes, or `--buffer-drain-size` values above reading memory. |
-| `--hw-trigger-slope pos\|neg` | No | `neg` | External trigger edge polarity. |
-| `--hw-trigger-delay-s SECONDS` | No | `0.0` | Hardware trigger delay, mapped to `TRIG:DEL`. Supported range: `0` to `3600` seconds. |
+
+### Measurement settings
+
+| Option | Required | Default | Description |
+| --- | --- | --- | --- |
 | `--measurement current-dc\|voltage-dc\|voltage-dc-ratio\|current-ac\|voltage-ac\|frequency\|period\|resistance-2w\|resistance-4w` | No | `current-dc` | Measurement type. |
 | `--nplc VALUE` | No | `1.0` | Integration time in power-line cycles for DC current, DC voltage, DCV ratio, and resistance. Allowed values for DC/resistance/ratio: `0.02`, `0.2`, `1`, `10`, `100`. AC current, AC voltage, Frequency, and Period accept only the neutral default `1.0`. |
 | `--auto-zero on\|off\|once` | No | `on` | Auto Zero for supported measurements. `once` is valid with DC current, DC voltage, and 2-wire resistance. DCV ratio accepts only the default/on behavior and writes no Auto Zero SCPI; 4-wire resistance and AC measurements leave Auto Zero to the instrument. |
@@ -824,6 +823,52 @@ after that many successful timed samples.
 | `--current-terminal 3\|10` | Current only | None | Current input terminal for profiles that expose terminal selection. The 34461A 10 A range requires `--current-terminal 10`; `--current-terminal 10` is valid only with the 10 A range. The 34460A profile rejects current terminal selection. |
 | `--dcv-input-impedance default\|10m\|auto` | DC Voltage or DCV Ratio only | `default` | DC voltage input impedance. `default` writes no impedance command; `10m` forces 10 MOhm; `auto` enables the instrument Auto mode, which may show HighZ on low DC voltage ranges. |
 | `--vm-comp-slope pos\|neg` | No | None | Configure rear-panel VM Comp output pulse slope. Omit to leave VM Comp unchanged. |
+
+### Simple trigger and control
+
+| Option | Required | Default | Description |
+| --- | --- | --- | --- |
+| `--trigger-timeout-ms N` | No | `10000` | External/custom trigger wait timeout. Supported range: `500` to `600000`. Timeout re-arms hardware mode and is not itself a capture error. Values that are too short for the expected external edge timing will repeatedly re-arm instead of capturing. |
+| `--sw-trigger-port N` | No | `8765` | Local HTTP port for `/command`, `/stop`, and `/status`. Use `0` to let the server choose a port, or use `1024` to `65535`. |
+| `--sw-min-interval-ms N` | No | `0` | Minimum interval between accepted software triggers. Use `0` to disable rate limiting, or use `50` to `600000`. |
+| `--sw-queue-max N` | No | `0` | Maximum queued software triggers. Supported range: `0` to `10000`; `0` uses the default safety cap. |
+| `--trigger-mode software\|external\|immediate\|immediate-custom\|software-custom\|external-custom` | No | `software` | Select exactly one acquisition mode. Supported choices are profile-specific; 34460A base profile excludes `external` and `external-custom`. |
+| `--max-samples N` | Simple modes only | None | Stop simple modes automatically after N successful samples. Supported range: `1` to `1000000`. Not valid with custom modes. |
+| `--timer-interval-s SECONDS` | No | None | Enable fixed-delay software timer capture. Supported range: `0.5` to `86400` seconds. Valid only with `--trigger-mode software`; also valid when `--trigger-mode` is omitted because software is the default. May be combined with `--max-samples` for bounded timer runs. |
+| `--hw-trigger-slope pos\|neg` | No | `neg` | External trigger edge polarity. |
+| `--hw-trigger-delay-s SECONDS` | No | `0.0` | Hardware trigger delay, mapped to `TRIG:DEL`. Supported range: `0` to `3600` seconds. |
+
+### Custom and buffer
+
+| Option | Required | Default | Description |
+| --- | --- | --- | --- |
+| `--trigger-count N` | Custom modes only | None | Instrument trigger count. Supported range: `1` to `1000000`. Required for finite custom modes; mutually exclusive with `--trigger-count-infinite`. |
+| `--trigger-count-infinite` | Custom modes only | Off | Run until Stop or an error. Requires `--sample-count` and `--allow-buffer-overflow-risk`; enables overflow monitoring. |
+| `--monitor-overflow` | Custom modes only | Off | Monitor reading-memory overflow; automatically enabled for Infinity or Stop on overflow. |
+| `--stop-on-overflow` | Custom modes only | Off | Stop when overflow is detected. |
+| `--sample-count N` | Custom modes only | None | Instrument sample count per trigger. Supported range: `1` to `1000000`. Required with custom modes; not valid with simple modes. |
+| `--buffer-drain-size N` | Custom modes only | None | Maximum readings to remove per buffer drain. Supported range: `1` to `10000`, capped by the instrument profile reading memory. Advanced option valid only with custom modes; does not change `TRIG:COUNT`, `SAMP:COUNT`, or instrument reading memory capacity. |
+| `--allow-buffer-overflow-risk` | No | Off | Allow custom modes to request more readings than the selected profile reading memory. This depends on draining readings fast enough and may lose data or produce SCPI errors. It does not allow unsupported ranges, terminals, trigger modes, or `--buffer-drain-size` values above reading memory. |
+
+### Output and Streaming
+
+| Option | Required | Default | Description |
+| --- | --- | --- | --- |
+| `--csv PATH` | No | Disabled with Streaming; otherwise `data/YYYY-MM-DD-HH-MM-SS.csv` | Explicit CSV output path. Empty or whitespace-only paths are rejected with exit code `2`, including dry-run. Without Streaming, omission creates a UTC+8 timestamped file under `data`. Parent directories are created only when CSV is enabled. |
+| `--no-csv` | No | Off | Disable CSV output for this run when an external orchestrator persists JSONL `sample` events. Mutually exclusive with `--csv`. |
+| `--csv-format full\|data` | No | `data` | `data` writes timestamp, value and unit; `full` preserves the old 10-column CSV with trigger and measurement metadata. |
+| `--csv-time-columns elapsed,delta` | No | None | Add one or both relative timing columns in seconds with 3 decimal places. |
+| `--status-format text\|jsonl` | No | `text` | Runtime status output format. `jsonl` emits one JSON object per line for agent callers. |
+| `--json` | No | Off | Alias for `--status-format jsonl`. |
+| `--streaming` | No | Off | Select Run-bound Streaming; requires JSONL. CSV is disabled unless `--csv PATH` is explicit. |
+
+### Hardware-free execution modes
+
+| Option | Required | Default | Description |
+| --- | --- | --- | --- |
+| `--dry-run` | No | Off | Validate arguments and print the planned measurement, SCPI, read path, and cleanup contract without opening VISA, writing CSV, or starting the HTTP server. |
+| `--simulate` | No | Off | Run against a deterministic simulated instrument backend instead of opening a real VISA session. Non-streaming Simple simulation requires finite `--max-samples`. With `--simulate --streaming --json`, Simple modes may omit it to run without a hidden sample cap, or specify it to finish naturally. For infinite Streaming, the user or Orchestrator must arrange the existing Stop. |
+
 
 `--measurement` defaults to `current-dc`, so existing current logging commands do
 not need to specify it. New commands should prefer `--range`; `--current-range`

@@ -94,6 +94,8 @@ supports 34461A TCPIP only; USB/`@py`, 34460A TCPIP, and other backends are
 not Product-open. System VISA explicitly loads `@ivi` and fails if its runtime
 is unavailable, even when `PYVISA_LIBRARY` requests another backend.
 
+### PyVISA-py cleanup compatibility
+
 For 34461A TCPIP with PyVISA-py, `control_ren(6)` and `control_ren(0)` may fail
 with a known `VisaIOError` compatibility limitation. The original errors remain
 in cleanup results; they do not establish successful REN control or independently

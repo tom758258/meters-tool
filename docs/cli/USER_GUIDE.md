@@ -125,10 +125,14 @@ $env:METER_RESOURCE = "USB0::...::INSTR"
 6. Compare the CSV value with the front-panel reading before trusting longer
    captures.
 
+### Explicit resource selection
+
 Use an explicit `--resource` value for live acquisition. Passing
 `"$env:METER_RESOURCE"` still gives the CLI an explicit resource; do
 not rely on a script or unattended workflow to guess which instrument should be
 used.
+
+### Model detection and expected model
 
 Live starts auto-detect 34460A or 34461A from the connected instrument IDN when
 `--model` is omitted. Add `--model 34460A` or `--model 34461A` only when Start
@@ -252,6 +256,8 @@ For example, `--trigger-count 10 --sample-count 100` plans 1000 readings.
 instrument reading memory at a time. Leave it unset unless the test procedure
 needs a specific drain size.
 
+#### Memory limits and data-loss risk
+
 If `trigger count x sample count` exceeds the model reading-memory size, Core
 requires explicit `--allow-buffer-overflow-risk` acknowledgement before the
 custom run can start. That acknowledgement does **not** increase instrument
@@ -265,6 +271,8 @@ loss; it does not guarantee complete data.** Even when the total exceeds reading
 memory, timely draining may still capture all readings. If acquisition fills
 memory faster than it is drained, readings may be lost.
 
+#### Finite and infinite acquisition
+
 For an unbounded Custom run, use `--trigger-count-infinite` instead of
 `--trigger-count`, together with `--allow-buffer-overflow-risk`, then stop the
 run explicitly. Overflow monitoring is enabled
@@ -276,11 +284,15 @@ monitoring failure, or incomplete final drain makes the final summary
 unsuccessful. Check `overflow_detected`, `final_drain_complete`, and
 `data_integrity` before trusting the CSV.
 
+#### When samples are missing
+
 **A finite Custom run may keep waiting for missing samples after all planned
 triggers finish if overflow has lost readings.** The Worker may still be
 responsive and accept the existing Stop command; waiting does not necessarily
 mean it has crashed. If progress stops below the expected count, use Stop and
 review the result.
+
+#### Checks before using data
 
 Without monitoring, `overflow_detected=null` means there is no monitoring result,
 not that overflow or data loss did not occur. After an early Stop without
@@ -291,6 +303,8 @@ process exit code before using the data.
 
 These precautions apply to simulated and live runs. Simulator behavior does not
 establish that the same waiting behavior occurs on a physical instrument.
+
+#### External triggers
 
 For live runs, use `external` or `external-custom` only when the physical trigger signal is
 connected and the operator understands the trigger edge and delay settings.

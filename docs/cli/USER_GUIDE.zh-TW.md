@@ -12,7 +12,7 @@ Windows 發行包提供三種操作入口，皆共用相同的量測 Core；瀏�
 | `meters-tool-webui-launcher.exe` | 瀏覽器 WebUI | 在本機瀏覽器中操作圖形介面 |
 | `Meters Tool.exe` | Desktop | 在獨立應用程式視窗中操作圖形介面 |
 
-本指南說明 `meters-tool.exe`。若要使用圖形介面，請在解壓後的發行包資料夾中啟動 `meters-tool-webui-launcher.exe`（瀏覽器 WebUI）或 `Meters Tool.exe`（Desktop），再使用該介面的 `說明`（`Help`）開啟隨附的離線指南。
+本指南說明 `meters-tool.exe`。若要使用圖形介面，請在解壓後的發行包資料夾中啟動 `meters-tool-webui-launcher.exe`（瀏覽器 WebUI）或 `Meters Tool.exe`（Desktop），再使用該介面的 `Help`（說明）開啟隨附的離線指南。
 
 ## 啟動 CLI
 
@@ -109,7 +109,11 @@ $env:METER_RESOURCE = "USB0::...::INSTR"
 5. 確認指令正常退出、CSV 檔案已存在，且 CSV 包含一筆資料列。
 6. 在信任較長期的擷取之前，請將 CSV 數值與前面板讀值進行對比。
 
+### 明確指定資源
+
 進行實機擷取時請使用明確的 `--resource` 值。傳遞 `"$env:METER_RESOURCE"` 仍會為 CLI 提供明確的資源；請勿依賴腳本或無人值守的工作流程來猜測應使用哪台儀器。
+
+### 型號辨識與預期型號
 
 live 啟動省略 `--model` 時，連接儀器的 `*IDN?` 決定 runtime profile。明確指定 `--model 34460A` 或 `--model 34461A` 只是 expected-model guard；selected model 絕不會覆寫 IDN-selected profile。`--model` 也接受穩定 model ID：`keysight-34460a` 與 `keysight-34461a`。在 live 模式中，任何 model 值仍只是 expected-model guard，不會解鎖其他支援範圍。live mismatch 會在 setup SCPI 前失敗。dry-run 或 simulator 才由 selected model 選擇 profile，除非 simulator resource 已確定型號，例如 `SIM::34460A` 或 `SIM::34461A`。型號名稱由 Core 設定檔邏輯進行標準化與驗證，因此未知的型號會以清楚的驗證錯誤失敗。
 
@@ -209,6 +213,8 @@ Custom mode 不使用 `--max-samples`。
 `--buffer-drain-size` 控制每次從儀器讀值記憶體取回多少筆 buffered readings。
 除非測試程序需要特定 drain size，否則保持未指定即可。
 
+#### 記憶體限制與資料遺失風險
+
 如果 `trigger count x sample count` 超過該型號的 reading memory，Core 會要求
 明確加入 `--allow-buffer-overflow-risk` 後才允許 custom run 啟動。這項確認
 **不會**增加儀器記憶體，也不會解除 buffer drain 的硬限制。目前 34461A 的
@@ -219,6 +225,8 @@ reading memory 為 10000 筆，34460A 為 1000 筆；精確的目前限制與支
 即使總筆數超過讀值記憶體，只要及時排空，仍可能取得所有讀值。
 若擷取填入記憶體的速度超過排空速度，則可能遺失讀值。
 
+#### 有限與無限採集
+
 若要持續執行 Custom 採集，請使用 `--trigger-count-infinite` 取代
 `--trigger-count`，同時指定 `--allow-buffer-overflow-risk`，並在需要結束時
 明確停止。此模式會自動啟用溢位監測。
@@ -228,9 +236,13 @@ reading memory 為 10000 筆，34460A 為 1000 筆；精確的目前限制與支
 或最後排空未完成，最終摘要會回報失敗。信任 CSV 前，請檢查
 `overflow_detected`、`final_drain_complete` 與 `data_integrity`。
 
+#### 等待不足樣本時
+
 **如果溢位造成讀值遺失，有限 Custom 作業可能在所有預定觸發完成後，仍持續等待不足的樣本。**
 Worker 可能仍能正常回應並接受既有 Stop 指令；持續等待不一定代表程式當機。
 若進度停在預期筆數以下，請使用 Stop 並檢查結果。
+
+#### 使用資料前的檢查
 
 未啟用監測時，`overflow_detected=null` 表示沒有監測結果，不表示沒有溢位或資料遺失。
 未監測的作業提前 Stop 後，即使 `summary.ok=true` 且程序結束碼為 `0`，擷取仍可能不完整。
@@ -238,6 +250,8 @@ Worker 可能仍能正常回應並接受既有 Stop 指令；持續等待不一�
 `data_integrity`、`overflow_detected`、`final_drain_complete`、`summary.ok` 與程序結束碼。
 
 這些注意事項適用於模擬及實機作業。Simulator 的行為不能證明實體儀器也會出現相同的等待情況。
+
+#### 外部觸發
 
 實機作業只有在實體觸發訊號已連接，且操作人員了解觸發邊緣與延遲設定時，才使用
 `external` 或 `external-custom`。硬體觸發逾時是一種保護性的重新準備

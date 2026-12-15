@@ -17,11 +17,15 @@ browser workflows, serialization, HTTP/SSE payloads, and other
 adapter-specific contracts. Core must not import `meters_tool_cli` or
 `meters_tool_webui`.
 
+### VISA backend selection
+
 Core can carry an optional `visa_library` value through `StartRequest` and
 `InstrumentConfig`. When it is unset, live VISA sessions use
 `pyvisa.ResourceManager("@ivi")` to require the System VISA runtime without
 auto-fallback or an environment backend override. CLI, WebUI, and Desktop can
 select the bundled `@py` backend for the registered 34461A TCPIP scope.
+
+### Backend identity and support policy
 
 For support-policy matching, an unset or blank selector maps to `system_visa`,
 `@py` maps to `pyvisa_py`, `@bt` is reserved as the distinct `pyvisa_bt`
