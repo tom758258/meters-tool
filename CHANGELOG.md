@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Simple simulation can run until Stop without a sample limit in CLI,
+  WebUI, and Desktop, with or without Streaming. Explicit limits remain supported.
+- Improves bilingual documentation and Help readability and UI terminology.
+- Refreshes Desktop application icons.
+
 ## v4.0.0
 
 - **Breaking:** Migrates Worker v2-only to v3-only under Common Contract `3.0`.
@@ -17,6 +24,7 @@
   readings and stop requests across failure and shutdown paths.
 - Adds PyVISA-py backend selection to WebUI/Desktop for supported 34461A TCPIP
   sessions. System VISA remains the default and does not fall back to PyVISA-py.
+- Adds manual SCPI Error Queue diagnostics in CLI, WebUI, and Desktop.
 - Fixes WebUI support gating, completed-run status, CSV folder selection,
   launcher port selection, and Traditional Chinese runtime translations;
   improves live rendering and preserves sample selection during locale changes.
