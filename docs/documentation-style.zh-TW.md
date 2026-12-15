@@ -22,9 +22,9 @@
 
 ## UI 用語
 
-以目前的 [英文語系](../src/meters_tool_webui/static/locale_en.js)、[繁體中文語系](../src/meters_tool_webui/static/locale_zh_tw.js) 與實際控制項綁定為權威來源。繁體中文指南中的表格、操作步驟、操作路徑及各節首次提及的 UI 名稱，採英文後接括號內實際中文名稱；後續敘述可使用中文。若中文標籤已包含英文或 canonical token，避免不必要的重複。
+以目前的 [英文語系](../src/meters_tool_webui/static/locale_en.js)、[繁體中文語系](../src/meters_tool_webui/static/locale_zh_tw.js) 與實際控制項綁定為權威來源。繁體中文 WebUI / Desktop 使用者指南中的表格、操作步驟、操作路徑及各節首次提及的 UI 名稱，採實際中文名稱後接括號內英文名稱；其他繁體中文指南維持原有英文優先方式。後續敘述可使用中文。若中文標籤已包含英文或 canonical token，避免不必要的重複。
 
-區分 UI 名稱與機器值。例如觸發選項 `Immediate custom`（立即自訂）使用值 `immediate-custom`。指令參數、API、JSON／CSV 欄位、SCPI 指令、原始診斷、型號 ID 與單位保持原樣。未在地化的名稱（包括 Windows Launcher 控制項）保留畫面原文，必要時解釋用途。不在文件另外維護翻譯字典。詳見 [Localization Contract](webui/localization-contract.md)。
+區分 UI 名稱與機器值。例如觸發選項 立即自訂（Immediate custom）使用值 `immediate-custom`。指令參數、API、JSON／CSV 欄位、SCPI 指令、原始診斷、型號 ID 與單位保持原樣。未在地化的名稱（包括 Windows Launcher 控制項）保留畫面原文，必要時解釋用途。不在文件另外維護翻譯字典。詳見 [Localization Contract](webui/localization-contract.md)。
 
 ## 審查與同步
 
