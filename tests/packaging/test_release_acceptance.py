@@ -28,6 +28,7 @@ OLD_RELEASE_CHECK = REPO_ROOT / "scripts" / "release-cli-check.ps1"
 
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
+import desktop_bundle_smoke as runtime_smoke  # noqa: E402
 import release_tool as tool  # noqa: E402
 from release_artifacts import REQUIRED_EXES, release_names, verify_assets  # noqa: E402
 
@@ -44,6 +45,9 @@ def source_repo(tmp_path, monkeypatch):
     monkeypatch.setattr(tool, "windows", lambda: None)
     (root / "pyproject.toml").write_text(
         '[project]\nname = "meters-tool"\nversion = "4.0.0"\nrequires-python = ">=3.10"\n'
+        'dependencies = ["example-package>=1"]\n'
+        '[project.optional-dependencies]\nall = ["extra-package>=2"]\n'
+        'dev = ["windows-package; sys_platform == \'win32\'"]\n'
         '[project.scripts]\nmeters-tool = "meters_tool_cli.cli:main"\n',
         encoding="utf-8",
     )
@@ -62,19 +66,28 @@ def source_repo(tmp_path, monkeypatch):
     return root
 
 
-def fake_distribution_build(destination):
+DISTRIBUTION_METADATA = (
+    b"Name: meters-tool\nVersion: 4.0.0\nRequires-Python: >=3.10\n"
+    b"Requires-Dist: Example_Package>=1\n"
+    b"Provides-Extra: all\nRequires-Dist: extra-package>=2; extra == \"all\"\n"
+    b"Provides-Extra: dev\n"
+    b"Requires-Dist: Windows_Package; sys_platform == \"win32\" and extra == \"dev\"\n\n"
+)
+
+
+def fake_distribution_build(destination, *, wheel_metadata=DISTRIBUTION_METADATA,
+                            sdist_metadata=DISTRIBUTION_METADATA):
     _, wheel, sdist, _ = release_names("4.0.0")
-    metadata = b"Name: meters-tool\nVersion: 4.0.0\nRequires-Python: >=3.10\n\n"
     with zipfile.ZipFile(destination / wheel, "w") as archive:
-        archive.writestr("meters_tool-4.0.0.dist-info/METADATA", metadata)
+        archive.writestr("meters_tool-4.0.0.dist-info/METADATA", wheel_metadata)
         archive.writestr("meters_tool-4.0.0.dist-info/entry_points.txt",
                          "[console_scripts]\nmeters-tool = meters_tool_cli.cli:main\n")
         for package in ("meters_tool_core", "meters_tool_cli", "meters_tool_webui"):
             archive.writestr(f"{package}/__init__.py", "")
     with tarfile.open(destination / sdist, "w:gz") as archive:
         member = tarfile.TarInfo("meters_tool-4.0.0/PKG-INFO")
-        member.size = len(metadata)
-        archive.addfile(member, io.BytesIO(metadata))
+        member.size = len(sdist_metadata)
+        archive.addfile(member, io.BytesIO(sdist_metadata))
 
 
 def test_build_uses_one_snapshot_and_never_overwrites(source_repo):
@@ -111,6 +124,23 @@ def test_build_uses_one_snapshot_and_never_overwrites(source_repo):
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize("artifact", ["wheel_metadata", "sdist_metadata"])
+@pytest.mark.parametrize("missing, message", [
+    (b"Requires-Dist: Example_Package>=1\n", "dependency metadata"),
+    (b"Provides-Extra: all\n", "extra metadata"),
+    (b'Requires-Dist: Windows_Package; sys_platform == "win32" and extra == "dev"\n',
+     "dependency metadata"),
+])
+def test_distribution_metadata_rejects_missing_declarations(source_repo, artifact, missing, message):
+    destination = source_repo / ".tmp_tests/metadata"
+    destination.mkdir(parents=True)
+    fake_distribution_build(destination)
+    tool.check_distribution_metadata(destination, "4.0.0")
+    fake_distribution_build(destination, **{artifact: DISTRIBUTION_METADATA.replace(missing, b"")})
+    with pytest.raises(RuntimeError, match=message):
+        tool.check_distribution_metadata(destination, "4.0.0")
+
+
 def test_source_version_and_output_guards(source_repo):
     root = source_repo
     assert tool.clean_head()
@@ -130,8 +160,17 @@ def test_source_version_and_output_guards(source_repo):
         tool.new_run(root / "outside-tmp", "keysight-34461a")
 
 
-@pytest.mark.parametrize("fail_install", [False, True])
-def test_acceptance_report_and_staging(source_repo, monkeypatch, fail_install):
+@pytest.mark.parametrize("failure, cli_status, launcher_status", [
+    (None, "passed", "passed"),
+    ("wheel", "passed", "passed"),
+    ("cli_version", "failed", "not_run"),
+    ("launcher", "not_run", "failed"),
+    ("manifest", "failed", "passed"),
+    ("worker", "passed", "passed"),
+    ("host", "passed", "passed"),
+])
+def test_acceptance_report_and_staging(source_repo, monkeypatch, failure,
+                                       cli_status, launcher_status):
     root = source_repo
     calls = []
 
@@ -145,6 +184,23 @@ def test_acceptance_report_and_staging(source_repo, monkeypatch, fail_install):
             self.commands.append({"name": name, "exit_code": 0, "success": True})
             if name == "live_cli_plan_only":
                 assert "-PlanOnly" in args and "-SkipPreflight" in args
+            if name == "standalone_cli_version":
+                return "wrong" if failure == "cli_version" else "meters-tool 4.0.0"
+            if name == "launcher_self_test" and failure == "launcher":
+                self.commands[-1].update(exit_code=1, success=False)
+                raise RuntimeError("fixture launcher failed")
+            if name == "standalone_cli_manifest":
+                if failure == "manifest":
+                    return ""
+                return json.dumps({
+                    "event": "tool_manifest", "schema_version": 2, "tool_id": "meters",
+                    "tool_version": "4.0.0", "worker_protocol": {
+                        "compatibility_policy": "v3-only", "schema_versions": [3],
+                    },
+                })
+            if name == "standalone_cli_simulator":
+                Path(args[args.index("--csv") + 1]).write_text("value\n1\n", encoding="utf-8")
+                return json.dumps({"event": "summary", "captured": 1, "errors": 0})
             return ""
 
     def fake_build(release_root, version, invoke):
@@ -157,6 +213,13 @@ def test_acceptance_report_and_staging(source_repo, monkeypatch, fail_install):
         (bundle / "resources").mkdir()
         for exe in REQUIRED_EXES:
             (bundle / exe).write_bytes(b"fixture")
+        static = bundle / "_internal/meters_tool_webui/static"
+        for relative in ("index.html", "styles.css", "app.js", "help/webui.html",
+                         "help/webui.zh-TW.html", "help/supported-models.html",
+                         "help/supported-models.zh-TW.html", "help/help.css"):
+            path = static / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
         tool.create_windows_zip(bundle, directory / release_names(version)[0], version)
         tool.write_checksums(directory, version)
         return directory
@@ -164,10 +227,10 @@ def test_acceptance_report_and_staging(source_repo, monkeypatch, fail_install):
     def select(commit, mode, cache, run_tests, **kwargs):
         from release_test_evidence import select_evidence
         return select_evidence(commit, mode, cache, run_tests,
-                               actions=False, fingerprint=lambda: "fixture")
+                               actions=False, fingerprint=lambda: "a" * 64)
 
     def install(artifact, work, version, requirements, invoke):
-        if fail_install:
+        if failure == "wheel":
             raise RuntimeError("fixture failed")
         calls.append(work.name)
 
@@ -178,9 +241,18 @@ def test_acceptance_report_and_staging(source_repo, monkeypatch, fail_install):
     monkeypatch.setattr(tool, "build", fake_build)
     monkeypatch.setattr(tool, "select_evidence", select)
     monkeypatch.setattr(tool, "installed_smoke", install)
-    monkeypatch.setattr(tool, "smoke", lambda *args: calls.append("smoke"))
+    def worker(*args):
+        if failure == "worker":
+            raise RuntimeError("fixture worker failed")
+
+    def host(*args):
+        if failure == "host":
+            raise RuntimeError("fixture host failed")
+
+    monkeypatch.setattr(runtime_smoke, "worker_smoke", worker)
+    monkeypatch.setattr(runtime_smoke, "host_smoke", host)
     output = root / ".tmp_tests/acceptance"
-    if fail_install:
+    if failure:
         with pytest.raises(RuntimeError):
             tool.acceptance(output, "keysight-34461a", None, None, "Full")
     else:
@@ -192,9 +264,13 @@ def test_acceptance_report_and_staging(source_repo, monkeypatch, fail_install):
     assert report["schema_version"] == 1
     commit = tool.clean_head()
     destination = root / ".tmp_tests/staged"
-    if fail_install:
+    assert report["standalone_cli_smoke"] == cli_status
+    assert report["launcher_self_test"] == launcher_status
+    if failure:
         assert report["status"] == "failed"
-        assert report["failed_step"] == "wheel-install"
+        assert report["failed_step"] == ("wheel-install" if failure == "wheel" else "release-layout")
+        if failure in {"worker", "host"}:
+            assert failure.title() in report["error"]
         assert report["steps"][-1]["status"] == "NOT RUN"
         with pytest.raises(RuntimeError):
             tool.stage(output, destination, "4.0.0", commit)
@@ -202,8 +278,31 @@ def test_acceptance_report_and_staging(source_repo, monkeypatch, fail_install):
         assert report["status"] == "passed"
         assert calls.count("preflight_cli") == calls.count("live_cli_plan_only") == 1
         assert all(step["status"] == "PASS" for step in report["steps"])
+        evidence = report["test_evidence"].copy()
+        report["test_evidence"]["environment"] = ""
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+        with pytest.raises(RuntimeError, match="Invalid release test evidence"):
+            tool.stage(output, destination, "4.0.0", commit)
+        report["test_evidence"] = evidence
+        report_path.write_text(json.dumps(report), encoding="utf-8")
         tool.stage(output, destination, "4.0.0", commit)
         tool.verify_accepted(destination, report_path, "4.0.0", commit)
+
+        monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+        report["test_mode"] = "Auto"
+        report["test_evidence"] = {
+            "commit": commit, "source": "github", "profile": evidence["profile"],
+            "status": "passed", "repository": "owner/repo",
+            "run_id": 12, "run_attempt": 2, "job_id": 33,
+        }
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+        tool.verify_accepted(destination, report_path, "4.0.0", commit)
+        report["test_evidence"]["repository"] = "other/repo"
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+        with pytest.raises(RuntimeError, match="Invalid release test evidence"):
+            tool.verify_accepted(destination, report_path, "4.0.0", commit)
+        report["test_evidence"]["repository"] = "owner/repo"
+        report_path.write_text(json.dumps(report), encoding="utf-8")
         with pytest.raises(RuntimeError):
             tool.verify_accepted(destination, report_path, "4.0.0", "b" * 40)
         (destination / release_names("4.0.0")[0]).write_bytes(b"replacement")

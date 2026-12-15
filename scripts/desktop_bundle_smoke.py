@@ -161,7 +161,22 @@ def host_smoke(host, work, model, resource, env):
         require(process.wait(timeout=30) == 0, "Desktop Host shutdown failed")
 
 
-def smoke(bundle, work, version, model, resource, invoke, env, *, basic=False):
+@contextmanager
+def smoke_result(report, label, field=None, *, complete=True):
+    try:
+        yield
+    except Exception:
+        if report is not None:
+            if field:
+                report[field] = "failed"
+            report["error"] = f"{label} failed; see local logs."
+        raise
+    else:
+        if report is not None and field and complete:
+            report[field] = "passed"
+
+
+def smoke(bundle, work, version, model, resource, invoke, env, *, basic=False, report=None):
     require(resource == f"SIM::{model}", "Only the matching simulator resource is allowed")
     work.mkdir(parents=True, exist_ok=False)
     cli = bundle / "meters-tool.exe"
@@ -169,37 +184,44 @@ def smoke(bundle, work, version, model, resource, invoke, env, *, basic=False):
     host = bundle / "meters-tool-webui-host.exe"
     for path in (cli, launcher, host):
         require(path.is_file(), f"Missing {path.name}")
-    require(invoke("standalone_cli_version", cli, "--version", cwd=work).strip()
-            == f"meters-tool {version}", "Packaged CLI version mismatch")
-    invoke("standalone_cli_help", cli, "--help", cwd=work)
-    invoke("standalone_cli_user_guide", sys.executable, ROOT / "scripts/smoke_cli_user_guide.py",
-           "--exe", cli, "--help-root", bundle / "_internal/meters_tool_cli/help",
-           "--language-option=--lang", cwd=work)
-    for relative in ("index.html", "styles.css", "app.js", "help/webui.html",
-                     "help/webui.zh-TW.html", "help/supported-models.html",
-                     "help/supported-models.zh-TW.html", "help/help.css"):
-        require((bundle / "_internal/meters_tool_webui/static" / relative).is_file(),
-                f"Missing packaged WebUI asset: {relative}")
-    invoke("launcher_self_test", launcher, "--self-test", cwd=work)
+    # The CLI result is complete only after its final required check.
+    with smoke_result(report, "Packaged CLI smoke", "standalone_cli_smoke", complete=basic):
+        require(invoke("standalone_cli_version", cli, "--version", cwd=work).strip()
+                == f"meters-tool {version}", "Packaged CLI version mismatch")
+        invoke("standalone_cli_help", cli, "--help", cwd=work)
+        invoke("standalone_cli_user_guide", sys.executable, ROOT / "scripts/smoke_cli_user_guide.py",
+               "--exe", cli, "--help-root", bundle / "_internal/meters_tool_cli/help",
+               "--language-option=--lang", cwd=work)
+    with smoke_result(report, "Packaged WebUI assets"):
+        for relative in ("index.html", "styles.css", "app.js", "help/webui.html",
+                         "help/webui.zh-TW.html", "help/supported-models.html",
+                         "help/supported-models.zh-TW.html", "help/help.css"):
+            require((bundle / "_internal/meters_tool_webui/static" / relative).is_file(),
+                    f"Missing packaged WebUI asset: {relative}")
+    with smoke_result(report, "Launcher self-test", "launcher_self_test"):
+        invoke("launcher_self_test", launcher, "--self-test", cwd=work)
     if basic:
         return
-    manifest = read_json_lines(invoke("standalone_cli_manifest", cli, "manifest", "--json",
-                                      cwd=work))
-    require(len(manifest) == 1, "Expected one manifest JSON object")
-    data = manifest[0]
-    require(data.get("event") == "tool_manifest" and data.get("schema_version") == 2
-            and data.get("tool_id") == "meters" and data.get("tool_version") == version
-            and data["worker_protocol"].get("compatibility_policy") == "v3-only"
-            and data["worker_protocol"].get("schema_versions") == [3], "Manifest mismatch")
-    path = work / "standalone-cli.csv"
-    events = read_json_lines(invoke(
-        "standalone_cli_simulator", cli, "start-trigger-record", "--resource", resource,
-        "--model", model, "--measurement", "current-dc", "--trigger-mode", "immediate",
-        "--max-samples", "1", "--simulate", "--sw-trigger-port", "0", "--csv", path,
-        "--status-format", "jsonl", cwd=work,
-    ))
-    summaries = [item for item in events if item.get("event") == "summary"]
-    require(summaries and summaries[-1]["captured"] == 1 and summaries[-1]["errors"] == 0
-            and csv_has_data(path), "Packaged CLI simulation failed")
-    worker_smoke(cli, work, model, resource, invoke, env)
-    host_smoke(host, work, model, resource, env)
+    with smoke_result(report, "Packaged CLI smoke", "standalone_cli_smoke"):
+        manifest = read_json_lines(invoke("standalone_cli_manifest", cli, "manifest", "--json",
+                                          cwd=work))
+        require(len(manifest) == 1, "Expected one manifest JSON object")
+        data = manifest[0]
+        require(data.get("event") == "tool_manifest" and data.get("schema_version") == 2
+                and data.get("tool_id") == "meters" and data.get("tool_version") == version
+                and data["worker_protocol"].get("compatibility_policy") == "v3-only"
+                and data["worker_protocol"].get("schema_versions") == [3], "Manifest mismatch")
+        path = work / "standalone-cli.csv"
+        events = read_json_lines(invoke(
+            "standalone_cli_simulator", cli, "start-trigger-record", "--resource", resource,
+            "--model", model, "--measurement", "current-dc", "--trigger-mode", "immediate",
+            "--max-samples", "1", "--simulate", "--sw-trigger-port", "0", "--csv", path,
+            "--status-format", "jsonl", cwd=work,
+        ))
+        summaries = [item for item in events if item.get("event") == "summary"]
+        require(summaries and summaries[-1]["captured"] == 1 and summaries[-1]["errors"] == 0
+                and csv_has_data(path), "Packaged CLI simulation failed")
+    with smoke_result(report, "Packaged Worker smoke"):
+        worker_smoke(cli, work, model, resource, invoke, env)
+    with smoke_result(report, "Packaged Host smoke"):
+        host_smoke(host, work, model, resource, env)

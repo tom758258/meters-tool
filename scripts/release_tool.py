@@ -174,7 +174,23 @@ def powershell(script, *args):
 
 
 def check_distribution_metadata(directory, version):
+    # Only build/packaging needs packaging; Draft verification runs without it.
+    from packaging.markers import Marker
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
     metadata = project()
+    extras = metadata.get("optional-dependencies", {})
+    expected_requirements = {Requirement(raw) for raw in metadata.get("dependencies", [])}
+    for extra, dependencies in extras.items():
+        for raw in dependencies:
+            requirement = Requirement(raw)
+            marker = f'extra == "{canonicalize_name(extra)}"'
+            if requirement.marker:
+                marker = f"({requirement.marker}) and {marker}"
+            requirement.marker = Marker(marker)
+            expected_requirements.add(requirement)
+    expected_extras = {canonicalize_name(extra) for extra in extras}
     _, wheel, sdist, _ = release_names(version)
     with zipfile.ZipFile(directory / wheel) as archive:
         prefix = f"meters_tool-{version}.dist-info/"
@@ -195,6 +211,10 @@ def check_distribution_metadata(directory, version):
         require(info["Name"] == metadata["name"] and info["Version"] == version
                 and info["Requires-Python"] == metadata["requires-python"],
                 "Distribution metadata mismatch")
+        require({Requirement(raw) for raw in info.get_all("Requires-Dist", [])}
+                == expected_requirements, "Distribution dependency metadata mismatch")
+        require({canonicalize_name(extra) for extra in info.get_all("Provides-Extra", [])}
+                == expected_extras, "Distribution extra metadata mismatch")
 
 
 def snapshot(destination):
@@ -292,7 +312,7 @@ def smoke_release(directory, work, version, target, resource, invoke, *, basic=F
     verify_assets(directory, version)
     check_distribution_metadata(directory, version)
     bundle = extract_windows_zip(directory / release_names(version)[0],
-                                 work / "Windows ZIP", version)
+                                 work / "Windows 封裝測試", version)
     _, model, resource = resolve_target(target, resource)
     smoke(bundle, work / "runtime", version, model, resource, invoke, invoke.env, basic=basic)
     if not basic:
@@ -348,7 +368,7 @@ def acceptance(output_root, target, requested, resource, mode):
         except Exception as exc:
             item.update(status="FAIL", exit_code=1)
             report["failed_step"] = name
-            report["error"] = f"{name} failed ({type(exc).__name__}); see local logs."
+            report["error"] = report["error"] or f"{name} failed ({type(exc).__name__}); see local logs."
             print(report["error"], file=sys.stderr)
             (work / "failure.txt").write_text(str(exc) + "\n", encoding="utf-8")
             raise
@@ -399,10 +419,9 @@ def acceptance(output_root, target, requested, resource, mode):
         report["checksum_validation"] = "passed"
         check_distribution_metadata(directory, version)
         bundle = extract_windows_zip(directory / release_names(version)[0],
-                                     work / "Windows ZIP", version)
-        report["standalone_cli_smoke"] = report["launcher_self_test"] = "failed"
-        smoke(bundle, work / "runtime", version, model, resource, invoke, invoke.env)
-        report["standalone_cli_smoke"] = report["launcher_self_test"] = "passed"
+                                     work / "Windows 封裝測試", version)
+        smoke(bundle, work / "runtime", version, model, resource, invoke, invoke.env,
+              report=report)
         invoke("export_locked_runtime", "uv", "export", "--locked", "--extra", "all",
                "--no-dev", "--no-emit-project", "--format", "requirements-txt",
                "--output-file", work / "requirements.txt")
@@ -479,7 +498,8 @@ def validate_report(report, version, commit):
     }.items()), "Acceptance report does not pass for this version and commit")
     require([(item["name"], item["status"], item["exit_code"]) for item in report["steps"]]
             == [(name, "PASS", 0) for name in STEPS], "Acceptance steps incomplete")
-    require(valid_evidence(report["test_evidence"], commit, report["test_mode"]),
+    require(valid_evidence(report["test_evidence"], commit, report["test_mode"],
+                           repository=os.environ.get("GITHUB_REPOSITORY")),
             "Invalid release test evidence")
     hashes = report["artifact_hashes"]
     require(isinstance(hashes, dict) and set(hashes) == set(release_names(version)),

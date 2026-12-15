@@ -7,6 +7,7 @@ import importlib.metadata
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import urllib.parse
@@ -27,36 +28,59 @@ def ci_evidence(commit, get, repository):
     query = urllib.parse.urlencode({"head_sha": commit, "event": "push", "per_page": 100})
     response = get(f"/actions/workflows/tests.yml/runs?{query}")
     runs = response["workflow_runs"]
-    if response.get("total_count", len(runs)) != len(runs):
-        return None
+    complete = response.get("total_count", len(runs)) == len(runs)
     runs = [r for r in runs if r.get("head_sha") == commit and r.get("event") == "push"
             and r.get("head_branch") == "main"
             and (r.get("head_repository") or {}).get("full_name") == repository]
     if not runs:
         return None
-    # A rerun is represented by the latest attempt of the same run.
-    run = max(runs, key=lambda r: (r["run_number"], r["run_attempt"]))
-    if run.get("status") != "completed":
+    # The endpoint reports the latest attempt of each run. A newer
+    # incomplete run cannot supersede an already observed failed run.
+    runs.sort(key=lambda r: (r["run_number"], r["run_attempt"]), reverse=True)
+    failure = next((r for r in runs if r.get("status") == "completed"
+                    and r.get("conclusion") in {
+                        "failure", "timed_out", "startup_failure", "action_required",
+                    }), None)
+
+    def unavailable():
+        if failure is not None:
+            raise CiFailure(f"Tests CI failed for {commit} (run {failure['id']})")
         return None
-    if run.get("conclusion") in {"failure", "timed_out", "startup_failure", "action_required"}:
-        raise CiFailure(f"Tests CI failed for {commit} (run {run['id']})")
-    if run.get("conclusion") != "success":
-        return None
-    jobs = get(f"/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")
-    if jobs["total_count"] != len(jobs["jobs"]):
-        return None
-    matches = [job for job in jobs["jobs"] if job.get("name") == FULL_JOB]
-    if len(matches) != 1:
-        return None
-    job = matches[0]
-    if job.get("status") != "completed" or job.get("conclusion") != "success":
-        return None
-    steps = [step for step in job.get("steps", []) if step.get("name") == FULL_STEP]
-    if len(steps) != 1 or steps[0].get("status") != "completed" or steps[0].get("conclusion") != "success":
-        return None
-    return {"commit": commit, "profile": PROFILE, "source": "github", "status": "passed",
-            "repository": repository, "run_id": run["id"], "run_attempt": run["run_attempt"],
-            "job_id": job["id"]}
+
+    if not complete:
+        return unavailable()
+    run = runs[0]
+    if failure is not None:
+        # Only a later, complete successful evidence run can clear a failure.
+        newer = runs[:runs.index(failure)]
+        run = next((r for r in newer if r.get("status") == "completed"
+                    and r.get("conclusion") == "success"), None)
+        if run is None:
+            return unavailable()
+    if run.get("status") != "completed" or run.get("conclusion") != "success":
+        return unavailable()
+    try:
+        jobs = get(f"/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")
+        if jobs["total_count"] != len(jobs["jobs"]):
+            return unavailable()
+        matches = [job for job in jobs["jobs"] if job.get("name") == FULL_JOB]
+        if len(matches) != 1:
+            return unavailable()
+        job = matches[0]
+        if job.get("status") != "completed" or job.get("conclusion") != "success":
+            return unavailable()
+        steps = [step for step in job.get("steps", []) if step.get("name") == FULL_STEP]
+        if (len(steps) != 1 or steps[0].get("status") != "completed"
+                or steps[0].get("conclusion") != "success"):
+            return unavailable()
+        candidate = {"commit": commit, "profile": PROFILE, "source": "github", "status": "passed",
+                     "repository": repository, "run_id": run["id"],
+                     "run_attempt": run["run_attempt"], "job_id": job["id"]}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return unavailable()
+    if not valid_evidence(candidate, commit, "Auto", repository=repository):
+        return unavailable()
+    return candidate
 
 
 def github_evidence(commit):
@@ -102,7 +126,7 @@ def environment_key(root=ROOT):
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
-def valid_evidence(value, commit, mode):
+def valid_evidence(value, commit, mode, *, repository=None):
     if not isinstance(value, dict) or mode not in {"Auto", "Full"}:
         return False
     if any(value.get(k) != v for k, v in {
@@ -111,11 +135,13 @@ def valid_evidence(value, commit, mode):
         return False
     source = value.get("source")
     if source == "github":
-        return mode == "Auto" and isinstance(value.get("repository"), str) and all(
+        return mode == "Auto" and bool(repository) and value.get("repository") == repository and all(
             type(value.get(key)) is int and value[key] > 0
             for key in ("run_id", "run_attempt", "job_id")
         )
-    return source == "local" and isinstance(value.get("environment"), str)
+    environment = value.get("environment")
+    return (source == "local" and isinstance(environment, str)
+            and re.fullmatch(r"[0-9a-f]{64}", environment) is not None)
 
 
 def select_evidence(commit, mode, cache, run_tests, *, actions, get_ci=github_evidence,
@@ -124,7 +150,7 @@ def select_evidence(commit, mode, cache, run_tests, *, actions, get_ci=github_ev
         raise ValueError("Unknown test mode")
     if actions and mode == "Auto":
         candidate = get_ci(commit)
-        if valid_evidence(candidate, commit, mode):
+        if valid_evidence(candidate, commit, mode, repository=os.environ.get("GITHUB_REPOSITORY")):
             return candidate
 
     key = fingerprint()
