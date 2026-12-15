@@ -150,10 +150,12 @@ state. Meters Tool does not enforce this with an automatic lock.</p>
 <li>Compare the CSV value with the front-panel reading before trusting longer
    captures.</li>
 </ol>
+<h3 id="explicit-resource-selection">Explicit resource selection</h3>
 <p>Use an explicit <code>--resource</code> value for live acquisition. Passing
 <code>"$env:METER_RESOURCE"</code> still gives the CLI an explicit resource; do
 not rely on a script or unattended workflow to guess which instrument should be
 used.</p>
+<h3 id="model-detection-and-expected-model">Model detection and expected model</h3>
 <p>Live starts auto-detect 34460A or 34461A from the connected instrument IDN when
 <code>--model</code> is omitted. Add <code>--model 34460A</code> or <code>--model 34461A</code> only when Start
 must require that IDN match; a live mismatch fails before setup, and the
@@ -279,6 +281,7 @@ reading every second and stops after 60 readings:</p>
 <p><code>--buffer-drain-size</code> controls how many buffered readings are requested from
 instrument reading memory at a time. Leave it unset unless the test procedure
 needs a specific drain size.</p>
+<h4 id="memory-limits-and-data-loss-risk">Memory limits and data-loss risk</h4>
 <p>If <code>trigger count x sample count</code> exceeds the model reading-memory size, Core
 requires explicit <code>--allow-buffer-overflow-risk</code> acknowledgement before the
 custom run can start. That acknowledgement does <strong>not</strong> increase instrument
@@ -290,6 +293,7 @@ support scope.</p>
 loss; it does not guarantee complete data.</strong> Even when the total exceeds reading
 memory, timely draining may still capture all readings. If acquisition fills
 memory faster than it is drained, readings may be lost.</p>
+<h4 id="finite-and-infinite-acquisition">Finite and infinite acquisition</h4>
 <p>For an unbounded Custom run, use <code>--trigger-count-infinite</code> instead of
 <code>--trigger-count</code>, together with <code>--allow-buffer-overflow-risk</code>, then stop the
 run explicitly. Overflow monitoring is enabled
@@ -300,11 +304,13 @@ readings. A detected overflow,
 monitoring failure, or incomplete final drain makes the final summary
 unsuccessful. Check <code>overflow_detected</code>, <code>final_drain_complete</code>, and
 <code>data_integrity</code> before trusting the CSV.</p>
+<h4 id="when-samples-are-missing">When samples are missing</h4>
 <p><strong>A finite Custom run may keep waiting for missing samples after all planned
 triggers finish if overflow has lost readings.</strong> The Worker may still be
 responsive and accept the existing Stop command; waiting does not necessarily
 mean it has crashed. If progress stops below the expected count, use Stop and
 review the result.</p>
+<h4 id="checks-before-using-data">Checks before using data</h4>
 <p>Without monitoring, <code>overflow_detected=null</code> means there is no monitoring result,
 not that overflow or data loss did not occur. After an early Stop without
 monitoring, <code>summary.ok=true</code> and process exit code <code>0</code> can accompany an incomplete
@@ -313,6 +319,7 @@ capture. Compare <code>captured</code> with <code>expected_readings</code>, and 
 process exit code before using the data.</p>
 <p>These precautions apply to simulated and live runs. Simulator behavior does not
 establish that the same waiting behavior occurs on a physical instrument.</p>
+<h4 id="external-triggers">External triggers</h4>
 <p>For live runs, use <code>external</code> or <code>external-custom</code> only when the physical trigger signal is
 connected and the operator understands the trigger edge and delay settings.
 Hardware trigger timeout is a protective re-arm condition, not automatically a

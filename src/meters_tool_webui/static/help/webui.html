@@ -114,28 +114,51 @@ manual retry tries only that port once and leaves the window open if it fails.</
 </code></pre>
 <p>The actual port may be higher; use the URL shown in the launcher window.</p>
 <h2 id="screen-overview">Screen Overview</h2>
-<p>The WebUI / Desktop interface is the same local acquisition console in both
-entry points. The main areas are:</p>
-<ul>
-<li>Top-right toolbar: language, theme, and <code>Help</code> controls.</li>
-<li><code>Help</code>: opens the bundled User Guide.</li>
-<li><code>Device / Resource</code>: the instrument address, last scanned live resource,
-  <code>Scan Device</code> button, <code>Supported devices</code> list, and <code>Device options</code> gear for
-  execution mode and model selection. It starts expanded and can collapse to a
-  short summary that identifies the selected execution mode.</li>
-<li><code>Run Setup</code>: measurement, trigger mode, and run count settings.</li>
-<li><code>Output Settings</code>: CSV output, path, format, and optional timing columns.</li>
-<li><code>Measurement</code>: measurement type and related options.</li>
-<li><code>Trigger</code>: trigger mode and trigger-related options.</li>
-<li><code>Status</code>: current run state, captured sample count, errors, CSV path, and log.</li>
-<li><code>Live data</code>: latest reading, trend chart, recent samples, and selected sample
-  details.</li>
-</ul>
-<p>Select <code>Supported devices</code> to see the supported WebUI connection list. The list
-is derived from Core capability and support metadata, so it reflects the
-current supported connection coverage without hard-coding a transient USB/LAN
-matrix. For the exact current Product support scope, see
-<a href="supported-models.html">Supported Models</a>.</p>
+<p>WebUI and Desktop share the same local acquisition interface.</p>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Appearance</code>, <code>Language</code>, <code>Help</code></td>
+<td>Top-right toolbar controls for theme, language and offline Help.</td>
+</tr>
+<tr>
+<td><code>Device / Resource</code></td>
+<td>Instrument address, resource scanning, supported devices and model selection.</td>
+</tr>
+<tr>
+<td><code>Run Setup</code></td>
+<td>Measurement, trigger mode and sample limits.</td>
+</tr>
+<tr>
+<td><code>Output Settings</code></td>
+<td>CSV enablement, path, format and time columns.</td>
+</tr>
+<tr>
+<td><code>Measurement options</code></td>
+<td>Range, integration time and other measurement settings.</td>
+</tr>
+<tr>
+<td><code>Trigger options</code></td>
+<td>Timer, software and hardware trigger settings.</td>
+</tr>
+<tr>
+<td><code>Live data</code></td>
+<td>Latest reading, trend, recent samples, sample details and run metrics.</td>
+</tr>
+<tr>
+<td><code>Status</code></td>
+<td>Run log, results and diagnostic details.</td>
+</tr>
+</tbody>
+</table>
+<p>Device / Resource is expanded by default and can collapse to a summary identifying the execution mode. Use <code>Scan Device</code> to find a live device and the <code>Device options</code> gear to select the execution mode and model.</p>
+<p><code>Supported devices</code> shows connection coverage derived from Core capability and support metadata. For exact model, connection and feature limits, see <a href="supported-models.html">Supported Models</a>.</p>
 <h2 id="language">Language</h2>
 <p>The top-right appearance and language controls are labeled settings. Use the
 globe-and-text button to switch between English and Traditional Chinese. The
@@ -170,24 +193,38 @@ In Electron Desktop, <code>System</code> also keeps the native window UI aligned
 operating-system appearance. Selecting <code>Light</code> or <code>Dark</code> applies that preference
 to the native window UI as well, and Desktop restores it on later starts.</p>
 <h2 id="choosing-an-execution-mode">Choosing An Execution Mode</h2>
-<p>Open <code>Device options</code> and choose one mode:</p>
+<p>Open <code>Device options</code> and choose one <code>Execution mode</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Purpose</th>
+<th>Instrument connection</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Real</code></td>
+<td>Live measurement, trigger, acquisition, CSV and Stop.</td>
+<td>Uses the configured VISA resource, with scan, identity check and cleanup.</td>
+</tr>
+<tr>
+<td><code>Simulate</code></td>
+<td>Complete deterministic simulated runtime, including Live data, chart, statistics, Stop and CSV.</td>
+<td>Does not use or query real VISA hardware.</td>
+</tr>
+<tr>
+<td><code>Dry-run</code></td>
+<td>Validate and display a plan without acquisition.</td>
+<td>No active run, real VISA I/O or Live data samples.</td>
+</tr>
+</tbody>
+</table>
 <ul>
-<li><code>Real</code> uses the configured VISA resource and keeps the normal scan, identity
-  check, acquisition, trigger, CSV, Stop, and cleanup workflow.</li>
-<li><code>Simulate</code> requires <code>34460A</code> or <code>34461A</code>. It does not use or query real VISA
-  hardware. The deterministic simulated instrument runs through the complete
-  acquisition runtime, so Live data latest value, chart, statistics, recent
-  samples, Stop, and normal CSV output work as they do for a runtime run.</li>
-<li><code>Dry-run</code> requires a planning model and changes Start to <code>Preview plan</code>. It
-  validates and displays the Core plan in Status details but starts no
-  acquisition, creates no active run, performs no real VISA I/O, and produces
-  no Live data samples. Previewing a plan clears samples left on screen by an
-  earlier run.</li>
+<li>Simulate requires selecting 34460A or 34461A under <code>Simulation model</code>.</li>
+<li>Dry-run requires a <code>Planning model</code>. <code>Start</code> changes to <code>Preview plan</code>; the plan appears in Status details. Previewing clears samples left on screen by an earlier run.</li>
 </ul>
-<p>Execution mode is page-local and cannot be changed while a Start or Preview
-request is pending or a run is active. It is not saved: reloading always
-returns to <code>Real</code>. Simulation and dry-run are useful no-hardware checks, but
-neither is live-hardware validation evidence.</p>
+<p>Execution mode is page-local and cannot be changed while a Start or Preview request is pending or a run is active. Reloading always returns to Real. Simulation and dry-run are useful no-hardware checks, not live-hardware validation evidence.</p>
 <h2 id="first-run">First Run</h2>
 <p>Use this flow for a basic immediate measurement:</p>
 <p>Before a real live run, ensure no other Meters CLI, WebUI, logger, test
@@ -201,31 +238,29 @@ state. Meters Tool does not enforce this with an automatic lock.</p>
 <li>Select or copy the detected VISA resource into <code>VISA resource</code>.</li>
 <li>Leave <code>Expected model</code> in <code>Device options</code> on Auto-detect unless you need to
    require 34460A or 34461A.</li>
-<li>Choose the measurement type, such as DC voltage or DC current.</li>
+<li>Choose <code>Measurement</code>, such as <code>DC voltage</code> or <code>DC current</code>, to match the instrument wiring.</li>
 <li>Keep <code>CSV output</code> checked and choose the CSV location. Use <code>Select</code> to pick
    a folder and generate a timestamped CSV path. Clear <code>CSV output</code> only when
    no CSV file is wanted.</li>
-<li>Leave trigger mode on the immediate/default mode unless you specifically
-   need software or external triggering.</li>
+<li>Explicitly select <code>Immediate</code> in <code>Trigger mode</code> and set a small <code>Max samples</code> limit.</li>
 <li>Review the highlighted settings.</li>
 <li>Click <code>Start</code>.</li>
-<li>Watch <code>Captured</code>, <code>Status</code>, and <code>Live data</code>.</li>
+<li>Watch <code>Sample</code>, <code>Status</code>, and <code>Live data</code>.</li>
 <li>Click <code>Stop</code> when the run should end.</li>
 <li>For a CSV-enabled run, click <code>Open CSV</code> after it stops.</li>
 </ol>
 <p>Only one run can be active at a time. Starting a new run clears the displayed
 recent samples from the previous run.</p>
 <h2 id="read-the-scpi-error-queue">Read The SCPI Error Queue</h2>
-<p>For a live query, select or enter a VISA resource. Open the <strong>Device options</strong> gear. Choose
-the VISA backend, execution mode, and model as needed. Under <strong>SCPI Error Queue</strong>,
-set <strong>Max reads</strong> (default 20) and click <strong>Read Error Queue</strong>.</p>
-<p>Each query removes one queued error. Reading stops at the first No error reply
-or at the limit. If the limit is reached with an error reply, the queue may
-still contain errors. The summary remains in <strong>Status</strong>. Open <strong>Show Details</strong>
-for the error codes, messages, and full result.</p>
-<p>Run the diagnostic between measurements. In Simulate or Dry-run, select a
-supported model to read a simulated queue or preview the queries without
-connecting to an instrument.</p>
+<ol>
+<li>For a live query, select or enter a <code>VISA resource</code>.</li>
+<li>Open the <code>Device options</code> gear and choose the <code>VISA Backend</code>, <code>Execution mode</code> and model as needed.</li>
+<li>Under <code>SCPI Error Queue</code>, set <code>Max reads</code> (default 20).</li>
+<li>Click <code>Read Error Queue</code>.</li>
+<li>Check the summary in <code>Status</code>; open <code>Show Details</code> for error codes, messages and the full result.</li>
+</ol>
+<p><strong>Note:</strong> Each query removes one queued error. Reading stops at the first No error reply or at the limit. If the last reply is an error, the queue may still contain errors.</p>
+<p>Run the diagnostic between measurements. In Simulate or Dry-run, select a supported model to read a simulated queue or preview queries without connecting to an instrument.</p>
 <h2 id="choosing-a-trigger-mode">Choosing A Trigger Mode</h2>
 <p>Choose the trigger mode by deciding <strong>what should start a capture</strong> and whether
 you need simple readings or a buffered custom acquisition.</p>
@@ -254,23 +289,23 @@ you need simple readings or a buffered custom acquisition.</p>
 <td><code>Real</code> waits for physical external trigger edges; <code>Simulate</code> uses automatic virtual triggers.</td>
 </tr>
 <tr>
-<td><code>Immediate Custom</code></td>
+<td><code>Immediate custom</code></td>
 <td>Start should immediately acquire a defined batch into instrument reading memory.</td>
 <td>Buffered custom acquisition.</td>
 </tr>
 <tr>
-<td><code>Software Custom</code></td>
+<td><code>Software custom</code></td>
 <td>Each WebUI software trigger should start a defined buffered acquisition.</td>
 <td>Buffered custom acquisition controlled by the <code>Trigger</code> button.</td>
 </tr>
 <tr>
-<td><code>External Custom</code></td>
+<td><code>External custom</code></td>
 <td>In <code>Real</code>, each physical trigger event should drive a defined buffered acquisition.</td>
 <td>Buffered custom acquisition controlled by physical edges in <code>Real</code>, or automatic virtual triggers in <code>Simulate</code>.</td>
 </tr>
 </tbody>
 </table>
-<p>Immediate mode is the simplest first-run choice.</p>
+<p>The selector also displays the canonical mode value, for example <code>Immediate custom (immediate-custom)</code>. Immediate mode is the simplest first-run choice. For exact live scope, see <a href="supported-models.html">Supported Models</a>.</p>
 <h3 id="software-trigger-controls">Software Trigger Controls</h3>
 <p>In <code>Software</code> mode with <code>Timer trigger</code> cleared, click <code>Trigger</code> after the run
 starts to send each software trigger. Turning on <code>Timer trigger</code> changes the
@@ -298,6 +333,7 @@ planned reading count is therefore:</p>
 <p><code>Buffer drain size</code> controls how many buffered readings are requested from
 instrument reading memory at a time. Leave it at the default unless the test
 procedure requires a specific drain size.</p>
+<h4 id="memory-limits-and-data-loss-risk">Memory limits and data-loss risk</h4>
 <p>If the planned reading count exceeds the selected model's reading memory,
 <code>Allow buffer risk</code> is the explicit acknowledgement required to proceed. It does
 <strong>not</strong> increase the instrument memory or remove the buffer-drain hard limit.
@@ -308,6 +344,7 @@ exact current support and limits.</p>
 not guarantee complete data.</strong> Even when the total exceeds reading memory,
 timely draining may still capture all readings. If acquisition fills memory
 faster than it is drained, readings may be lost.</p>
+<h4 id="finite-and-infinite-acquisition">Finite and infinite acquisition</h4>
 <p><code>Infinite trigger count</code> keeps a Custom run active until Stop is requested or
 an error occurs. It requires the buffer overflow risk acknowledgement and
 enables overflow monitoring automatically. Monitoring is optional for finite
@@ -316,11 +353,13 @@ monitoring and stops when overflow is detected. Monitoring cannot recover lost
 readings. The status panel shows monitoring, overflow, final
 drain, and data integrity while the run progresses and after it stops. Review
 those fields before relying on the CSV.</p>
+<h4 id="when-samples-are-missing">When samples are missing</h4>
 <p><strong>A finite Custom run may keep waiting for missing samples after all planned
 triggers finish if overflow has lost readings.</strong> The Worker may still be
 responsive and accept the existing <code>Stop</code> button; waiting does not necessarily
-mean it has crashed. If <code>Captured</code> stops below the expected count, use <code>Stop</code>
+mean it has crashed. If <code>Sample</code> stops below the expected count, use <code>Stop</code>
 and review Status details.</p>
+<h4 id="checks-before-using-data">Checks before using data</h4>
 <p>Without monitoring, <code>overflow_detected=null</code> means there is no monitoring result,
 not that overflow or data loss did not occur. After an early Stop without
 monitoring, a successful Worker summary (<code>summary.ok=true</code>) and process exit code
@@ -331,9 +370,10 @@ warnings are available in the existing Status details; Dry-run shows them in
 the preview plan's <code>notes</code>.</p>
 <p>These precautions apply to <code>Simulate</code> and <code>Real</code>. Simulator behavior does not
 establish that the same waiting behavior occurs on a physical instrument.</p>
+<h4 id="external-triggers-real-and-simulated">External triggers: real and simulated</h4>
 <p>In <code>Real</code> mode, use External or External Custom only when a physical trigger
-signal is connected and configured for the instrument. <code>External trigger slope</code> selects the physical
-edge, <code>Trigger delay</code> waits after the edge before measurement, and <code>Trigger
+signal is connected and configured for the instrument. <code>HW slope</code> selects the physical
+edge, <code>HW delay s</code> waits after the edge before measurement, and <code>Trigger
 timeout</code> controls the protective wait/re-arm path. A hardware trigger timeout
 is not automatically a failed measurement.</p>
 <p>In <code>Simulate</code> mode, supported External modes use Core Simulator automatic
@@ -353,32 +393,76 @@ the Status log and adjust the field it names.</p>
 <thead>
 <tr>
 <th>Setting</th>
-<th>Description</th>
+<th>Purpose</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>VISA resource</code></td>
-<td>The instrument address used for the run. Prefer a resource found by <code>Scan Device</code>, or type a known resource provided by the operator or test procedure. Do not guess a resource when more than one instrument may be connected.</td>
+<td>Instrument address for the run</td>
 </tr>
 <tr>
 <td><code>VISA Backend</code></td>
-<td>In Device options (gear), choose <code>VISA Backend</code>: <code>System VISA</code> (default) or <code>PyVISA-py</code>. The selection applies to Scan Device, verification, and Start in both WebUI and Desktop. PyVISA-py is included and supports 34461A LAN/TCPIP only. USB with <code>@py</code>, 34460A TCPIP, and other backends are unsupported. System VISA requires an installed VISA runtime and never silently uses <code>@py</code>. Changing backend clears the previous scan and resource address; scan again or enter a known resource. Backend selection is locked during Start and active runs. Expected model remains an IDN guard.</td>
+<td>Communication backend for scan, verification and Start</td>
 </tr>
 <tr>
 <td><code>Live resource</code></td>
-<td>Shows the result of the last scan. Use it to confirm which instrument answered before copying or selecting a resource for the run. When the scan recognizes a supported 34460A or 34461A IDN, the WebUI may reload model-specific options for display while keeping <code>Expected model</code> on Auto-detect.</td>
+<td>Last scan result used to identify and select a responding device</td>
 </tr>
 <tr>
 <td><code>Expected model</code></td>
-<td>An optional check in <code>Device options</code>. Auto-detect uses a fresh IDN preflight at Start to resolve the connected instrument. Select <code>Require 34460A</code> or <code>Require 34461A</code> only when you want Start to read IDN and fail unless the connected instrument reports that supported model. With 34460A required, the WebUI hides 10 A current ranges, current terminal selection, and external trigger modes; custom mode reading memory is 1000 readings. These disabled controls are guidance only. The selected model is an expected-model guard and display context; it does not override the detected IDN, unlock capabilities for another instrument, or replace the Core safety checks.</td>
+<td>Optional model check in Device options</td>
 </tr>
 </tbody>
 </table>
-<p>The Supported devices panel has a separate <code>System VISA | PyVISA-py</code> control that
-filters its Model/Connections table. Opening it selects the current backend
-for viewing; changing this filter does not change the communication backend.
-Exact support is governed by Core policy in <a href="supported-models.html">Supported Models</a>.</p>
+<h4 id="select-an-instrument">Select an instrument</h4>
+<p>Prefer a resource found by <code>Scan Device</code>, or manually enter a known resource supplied by the operator or test procedure. Use <code>Live resource</code> to confirm which instrument answered before selecting or copying it. Do not guess a resource when more than one instrument may be connected.</p>
+<h4 id="choose-a-visa-backend">Choose a VISA backend</h4>
+<table>
+<thead>
+<tr>
+<th>Backend</th>
+<th>Runtime</th>
+<th>Connection summary</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>System VISA (default)</td>
+<td>Installed VISA runtime required</td>
+<td>34460A USB; 34461A USB or LAN/TCPIP</td>
+</tr>
+<tr>
+<td>PyVISA-py (<code>@py</code>)</td>
+<td>Bundled</td>
+<td>34461A LAN/TCPIP only</td>
+</tr>
+</tbody>
+</table>
+<p>Choose the backend in <code>Device options</code> (gear). The choice applies to Scan Device, resource verification and Start in WebUI and Desktop. System VISA never silently falls back to <code>@py</code>. USB with <code>@py</code>, 34460A TCPIP and other backends are unsupported.</p>
+<p>Changing backend clears the previous scan and resource address; scan again or enter a known resource. The backend selector is locked during pending Start/Preview and active runs.</p>
+<p>The <code>Supported devices</code> panel has a separate backend filter. It initially follows the current communication backend; changing the filter changes only the Model/Connections list, not the run settings.</p>
+<h4 id="choose-an-expected-model">Choose an expected model</h4>
+<table>
+<thead>
+<tr>
+<th>Choice</th>
+<th>Behavior at Start</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Auto-detect</code></td>
+<td>Resolve the connected instrument using a fresh IDN preflight</td>
+</tr>
+<tr>
+<td><code>Require 34460A</code> or <code>Require 34461A</code></td>
+<td>Fail unless the fresh IDN matches the selected supported model</td>
+</tr>
+</tbody>
+</table>
+<p>When a scan recognizes a supported IDN, WebUI may reload model-specific display options while leaving Expected model on Auto-detect. Requiring 34460A hides 10 A ranges, current terminal selection and external trigger modes; its Custom reading memory is 1000 readings.</p>
+<p><strong>Important:</strong> Expected model is an IDN guard and display context, not a capability override. A scan result or disabled UI control does not replace Core safety checks or unlock support. See <a href="supported-models.html">Supported Models</a> for exact support scope.</p>
 <h3 id="run-and-output-settings">Run and Output Settings</h3>
 <table>
 <thead>
@@ -399,6 +483,33 @@ Exact support is governed by Core policy in <a href="supported-models.html">Supp
 </tbody>
 </table>
 <h3 id="measurement-settings">Measurement Settings</h3>
+<p>Choose a <code>Measurement</code> option that matches the instrument wiring:</p>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>UI options</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Voltage</td>
+<td><code>DC voltage</code>, <code>AC voltage</code>, <code>DC voltage ratio</code></td>
+</tr>
+<tr>
+<td>Current</td>
+<td><code>DC current</code>, <code>AC current</code></td>
+</tr>
+<tr>
+<td>Frequency / period</td>
+<td><code>Frequency</code>, <code>Period</code></td>
+</tr>
+<tr>
+<td>Resistance</td>
+<td><code>2-wire resistance</code>, <code>4-wire resistance</code></td>
+</tr>
+</tbody>
+</table>
 <table>
 <thead>
 <tr>
@@ -408,11 +519,11 @@ Exact support is governed by Core policy in <a href="supported-models.html">Supp
 </thead>
 <tbody>
 <tr>
-<td><code>Measurement type</code></td>
+<td><code>Measurement</code></td>
 <td>Selects what the instrument measures: DC or AC voltage, DC or AC current, DC voltage ratio, Frequency, Period, or 2-wire or 4-wire resistance. Match this to the instrument wiring before starting a run.</td>
 </tr>
 <tr>
-<td><code>Auto Range</code></td>
+<td><code>Auto range</code></td>
 <td>Lets the instrument choose the measurement range. Keep it enabled for first runs unless the measurement procedure requires a fixed range.</td>
 </tr>
 <tr>
@@ -424,7 +535,7 @@ Exact support is governed by Core policy in <a href="supported-models.html">Supp
 <td>Controls integration time for DC and resistance measurements. Higher values are slower and can be more stable. AC, Frequency, and Period modes use their AC filter setting instead.</td>
 </tr>
 <tr>
-<td><code>Auto Zero</code></td>
+<td><code>Auto zero</code></td>
 <td>Controls offset handling for DC and resistance measurements. It can improve accuracy but may slow readings. Leave it at the normal setup value unless the measurement procedure calls for a change.</td>
 </tr>
 <tr>
@@ -475,69 +586,144 @@ Exact support is governed by Core policy in <a href="supported-models.html">Supp
 <td>Controls when samples are taken. The Choosing A Trigger Mode section above explains the simple and Custom workflows and the fields that appear for each mode.</td>
 </tr>
 <tr>
-<td><code>Trigger delay</code></td>
-<td>In <code>Real</code> mode, <code>Trigger delay</code> waits after an external trigger before measurement. Leave it unchanged unless the external setup requires a delay.</td>
+<td><code>HW delay s</code></td>
+<td>In <code>Real</code> mode, <code>HW delay s</code> waits after an external trigger before measurement. Leave it unchanged unless the external setup requires a delay.</td>
 </tr>
 <tr>
-<td><code>Trigger timeout</code></td>
+<td><code>Trigger timeout ms</code></td>
 <td>Controls how long trigger workflows wait before the protective timeout path is used. Increase it only when the measurement setup intentionally waits longer.</td>
 </tr>
 <tr>
-<td><code>External trigger slope</code></td>
-<td>In <code>Real</code> mode, <code>External trigger slope</code> selects the physical trigger edge. Match it to the signal source connected to the instrument.</td>
+<td><code>HW slope</code></td>
+<td>In <code>Real</code> mode, <code>HW slope</code> selects the physical trigger edge. Match it to the signal source connected to the instrument.</td>
 </tr>
 </tbody>
 </table>
 <h2 id="live-data-chart-scale">Live Data Chart Scale</h2>
-<p>The <code>Live data</code> panel has chart scale controls in the <code>Trend</code> section. These
-settings affect only the interface chart display. They do not affect instrument
-settings, SCPI commands, CSV output, or recorded values.</p>
-<p>The trend chart shows Y-axis labels on the left side of each grid line using
-the active scale mode.</p>
-<p><code>Auto deviation</code> is the default. It centers the chart on the first numeric
-sample in the run and shows later samples as differences from that first
-sample. This is best for small drift or stability changes. It is not an
-absolute Y-axis chart. If the first sample is <code>5.0000 V</code> and later samples are
-<code>5.0002 V</code> and <code>4.9998 V</code>, the chart shows <code>+0.0002 V</code> and <code>-0.0002 V</code>
-relative to the first sample.</p>
-<p><code>Auto absolute</code> uses the actual minimum and maximum of the visible recent
-samples. This is best for seeing the measured range. If samples range from
-<code>4.9998 V</code> to <code>5.0004 V</code>, the chart range is based on those actual values.
-Outliers may rescale the chart and make small variations look flatter.</p>
-<p><code>Manual span</code> uses the first numeric sample as the center and a fixed positive
-span entered by the operator. The span uses the raw measurement unit: <code>V</code> means
-volts, <code>A</code> means amps, <code>Ohm</code> means ohms, <code>Hz</code> means hertz, and <code>s</code> means
-seconds. For voltage, <code>0.01</code> means <code>0.01 V</code>, not <code>0.01 mV</code>. If the first sample
-is <code>5.000 V</code> and Manual span is <code>0.010 V</code>, the chart shows <code>4.990 V</code> to
-<code>5.010 V</code>. Values outside <code>baseline +/- span</code> are clamped to the chart
-boundary, so the first version does not show a separate clipped indicator.</p>
-<p><code>Range step</code> uses the manually selected <code>Range</code> as the chart display span. It
-is available only when <code>Auto Range</code> is off and a manual range is selected. It
-does not reflect the instrument's actual auto-selected range, because the WebUI
-does not know that hardware range while Auto Range is enabled. If the first
-sample is <code>5.000 V</code> and the selected manual Range is <code>0.010 V</code>, the chart shows
-<code>4.990 V</code> to <code>5.010 V</code>. Values outside <code>baseline +/- selected Range</code> may be
-clamped to the chart boundary. Like the other chart scale modes, Range step
-affects only the interface chart display and does not change instrument settings,
-SCPI commands, CSV output, or recorded values.</p>
+<p>The <code>Live data</code> panel's <code>Trend</code> section provides <code>Scale mode</code> controls. These change the chart display only. They do not change instrument settings, SCPI commands, CSV output, or recorded values. Y-axis labels appear at the left of each grid line.</p>
+<table>
+<thead>
+<tr>
+<th>Scale mode</th>
+<th>Display basis</th>
+<th>Best for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Auto deviation</code> (default)</td>
+<td>Difference from the first numeric sample</td>
+<td>Drift and stability</td>
+</tr>
+<tr>
+<td><code>Auto absolute</code></td>
+<td>Actual minimum/maximum of visible recent samples</td>
+<td>Measured range</td>
+</tr>
+<tr>
+<td><code>Manual span</code></td>
+<td>First sample plus/minus the entered span</td>
+<td>Fixed display scale</td>
+</tr>
+<tr>
+<td><code>Range step</code></td>
+<td>First sample plus/minus the selected manual Range</td>
+<td>Range-based display scale</td>
+</tr>
+</tbody>
+</table>
+<h3 id="worked-examples">Worked examples</h3>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Example input</th>
+<th>Display</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Auto deviation</td>
+<td>First <code>5.0000 V</code>; later <code>5.0002 V</code>, <code>4.9998 V</code></td>
+<td><code>+0.0002 V</code>, <code>-0.0002 V</code></td>
+</tr>
+<tr>
+<td>Auto absolute</td>
+<td>Visible samples <code>4.9998 V</code> to <code>5.0004 V</code></td>
+<td>Based on the actual range</td>
+</tr>
+<tr>
+<td>Manual span</td>
+<td>First <code>5.000 V</code>; span <code>0.010 V</code></td>
+<td><code>4.990 V</code> to <code>5.010 V</code></td>
+</tr>
+<tr>
+<td>Range step</td>
+<td>First <code>5.000 V</code>; manual Range <code>0.010 V</code></td>
+<td><code>4.990 V</code> to <code>5.010 V</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="display-limits">Display limits</h3>
+<ul>
+<li>Auto deviation is not an absolute Y-axis chart.</li>
+<li>Auto absolute can rescale when an outlier appears, making small changes look flatter.</li>
+<li>Manual span uses a fixed positive span in the raw unit (<code>V</code>, <code>A</code>, <code>Ohm</code>, <code>Hz</code>, <code>s</code>); for voltage, <code>0.01</code> means <code>0.01 V</code>, not <code>0.01 mV</code>.</li>
+<li>Range step is available only when Auto range is off and a manual Range is selected. It does not display the instrument's auto-selected hardware range, which WebUI does not know.</li>
+</ul>
+<p><strong>Note:</strong> Manual span clamps values outside its baseline-plus/minus-span boundaries; Range step may clamp values outside its corresponding boundaries. Manual span does not have a separate clipped indicator. Check the recorded values rather than inferring a measurement limit from the chart.</p>
 <h2 id="csv-output">CSV Output</h2>
-<p><code>Output Settings</code> starts expanded below <code>Run Setup</code>. <code>CSV output</code> is checked
-by default. Clearing it disables the path, <code>Select</code>, format and time-column
-controls without losing their settings.</p>
-<p>When enabled, the CSV path shown in <code>Output Settings</code> is used by <code>Start</code>.
-<code>Data</code> is the default <code>timestamp_utc_plus_8,value,unit</code> layout; <code>Full</code>
-preserves the original ten fields and metadata.</p>
-<p><code>Select</code> opens a folder picker on the Windows computer running the WebUI. After
-you choose a folder, the WebUI fills in a timestamped CSV file path in that
-folder. You can edit the path manually before clicking <code>Start</code>.</p>
-<p>The independent Elapsed Time and Sample Interval Δt checkboxes add <code>elapsed_s</code>
-and <code>delta_t_s</code>. Both start unchecked. PC Writer monotonic receipt times use
-seconds and three decimals: the first elapsed is <code>0.000</code>, the first delta is
-blank, and one buffered fetch shares a time. They are not ADC sample times.</p>
-<p><code>Open CSV</code> is available after a completed run has a CSV path. It opens the last
-completed run CSV using the Windows default app. It is disabled while a run is
-active and after a no-CSV run. Live data, captured samples, status, Stop, and
-cleanup continue normally when CSV output is disabled.</p>
+<p>The <code>Output Settings</code> panel follows <code>Run Setup</code> and is expanded by default.</p>
+<h3 id="choose-a-format-and-time-columns">Choose a format and time columns</h3>
+<table>
+<thead>
+<tr>
+<th><code>CSV format</code></th>
+<th>Output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Data</code> (default)</td>
+<td><code>timestamp_utc_plus_8,value,unit</code></td>
+</tr>
+<tr>
+<td><code>Full</code></td>
+<td>Previous ten-column layout with metadata</td>
+</tr>
+</tbody>
+</table>
+<p>The two independent <code>Time columns</code> options are off by default:</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>CSV field</th>
+<th>First row</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Elapsed time (s)</code></td>
+<td><code>elapsed_s</code></td>
+<td><code>0.000</code></td>
+</tr>
+<tr>
+<td><code>Sample interval Δt (s)</code></td>
+<td><code>delta_t_s</code></td>
+<td>Blank</td>
+</tr>
+</tbody>
+</table>
+<p>Both columns use the PC writer's monotonic clock in seconds with three decimal places. Buffered readings from one batch share a PC receipt time, not an instrument ADC sample interval.</p>
+<h3 id="set-a-path-and-open-the-file">Set a path and open the file</h3>
+<ol>
+<li>Check that <code>CSV output</code> is enabled (default).</li>
+<li>Click <code>Select</code> to open the folder picker on the Windows computer running WebUI.</li>
+<li>Confirm the generated timestamped <code>CSV path</code>, or edit it manually before clicking <code>Start</code>.</li>
+<li>After the run stops and has a CSV path, click <code>Open CSV</code> to open the last completed run's CSV with the Windows default application.</li>
+</ol>
+<p>Clearing CSV output disables the path, Select, format and time-column controls without clearing their values; re-enabling it restores them. Disabling CSV does not affect Live data, captured samples, status, Stop or cleanup. Open CSV is disabled during a run or after a no-CSV run.</p>
 <h2 id="stop-and-exit">Stop And Exit</h2>
 <h3 id="desktop-application_1">Desktop Application</h3>
 <p>Use <code>Stop</code> when intentionally ending the current acquisition run. When finished
@@ -568,7 +754,7 @@ legal port in the fallback window; each manual retry tries only that port.</p>
 <p>Check that:</p>
 <ul>
 <li>The instrument is powered on.</li>
-<li>The USB/LAN/GPIB connection is attached.</li>
+<li>The supported USB or LAN connection is attached.</li>
 <li>The VISA driver can see the instrument.</li>
 <li>No other program is holding the instrument connection.</li>
 </ul>

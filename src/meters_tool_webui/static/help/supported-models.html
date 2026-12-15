@@ -222,6 +222,7 @@ Device options. PyVISA-py is installed by default and bundled on Windows. It
 supports 34461A TCPIP only; USB/<code>@py</code>, 34460A TCPIP, and other backends are
 not Product-open. System VISA explicitly loads <code>@ivi</code> and fails if its runtime
 is unavailable, even when <code>PYVISA_LIBRARY</code> requests another backend.</p>
+<h3 id="pyvisa-py-cleanup-compatibility">PyVISA-py cleanup compatibility</h3>
 <p>For 34461A TCPIP with PyVISA-py, <code>control_ren(6)</code> and <code>control_ren(0)</code> may fail
 with a known <code>VisaIOError</code> compatibility limitation. The original errors remain
 in cleanup results; they do not establish successful REN control or independently
