@@ -250,10 +250,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release-accept
 在 GitHub Actions 中，Auto 可重用同一 commit 通過的完整 Tests 證據；證據不完整或無法取得時
 重新測試，已確認的 CI 失敗則阻擋 Auto 驗收。
 
-兩種入口使用相同發版工具：單一來源快照、單次 Release 建置、版本及 metadata 檢查、
-wheel／sdist 隔離安裝、ZIP 與 SHA-256 驗證、封裝 CLI／Worker／Host／Launcher smoke、
-preflight 及 PlanOnly。不覆蓋既有 Release 輸出目錄。通過後會輸出產物路徑及驗收報告；
-發布前不得重新建置已通過驗收的成品。最後的
+兩種入口共用相同的 Release 建置流程：單一來源快照、版本及 metadata 檢查、
+Windows ZIP 建立與驗證，以及 SHA-256 checksums。不覆蓋既有 Release 輸出目錄。
+`build_release.ps1` 建置四個發版成品，但不執行正式 Release Acceptance。
+
+`release-acceptance.ps1` 要求乾淨、已提交的 Git 工作樹及完整無硬體測試證據，
+再進行單次建置。正式驗收另行驗證發版成品、執行封裝 CLI／Worker／Host／Launcher smoke、
+wheel／sdist 隔離安裝、preflight 及 PlanOnly，並重新核對來源與原始成品雜湊。
+通過後會輸出產物路徑及驗收報告；發布前不得重新建置已通過驗收的成品。最後的
 `live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight` 只產生計畫，不開啟 VISA。
 Electron GUI smoke 與實機驗證維持獨立。
 

@@ -286,14 +286,20 @@ GitHub token. In GitHub Actions, Auto may reuse successful, complete Tests evide
 for the exact commit; incomplete or unavailable evidence requires fresh tests, and
 a confirmed CI failure blocks Auto acceptance.
 
-Both entry points use the same release tooling: a single source snapshot, one
-release build, version and metadata checks, isolated wheel/sdist installs, ZIP and
-SHA-256 verification, packaged CLI/Worker/Host/Launcher smoke, preflight, and
-PlanOnly. Release output directories are not overwritten. Acceptance prints the
-passing artifact path and a report; the accepted assets must not be rebuilt before
-publication. The final `live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight`
-only generates plans and never opens VISA. Electron GUI smoke and physical tests
-remain separate.
+Both entry points share the same release build: a single source snapshot,
+version and metadata checks, Windows ZIP creation and verification, and SHA-256
+checksums. Release output directories are not overwritten.
+`build_release.ps1` builds the four release assets but does not perform formal
+Release Acceptance.
+
+`release-acceptance.ps1` requires a clean, committed Git tree and complete
+no-hardware test evidence before building once. It additionally verifies the
+release assets, runs packaged CLI/Worker/Host/Launcher smoke, isolated wheel/sdist
+installs, preflight and PlanOnly, and rechecks the source and original artifact
+hashes. Acceptance prints the passing artifact path and a report; the accepted
+assets must not be rebuilt before publication. The final
+`live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight` only generates plans
+and never opens VISA. Electron GUI smoke and physical tests remain separate.
 
 The manual **Build Windows** workflow keeps `bundle`, `desktop`, `release`
 (default), and `release-acceptance` modes. `test_mode` (Auto/Full) applies only to
