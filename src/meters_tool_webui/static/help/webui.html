@@ -222,6 +222,7 @@ to the native window UI as well, and Desktop restores it on later starts.</p>
 </table>
 <ul>
 <li>Simulate requires selecting 34460A or 34461A under <code>Simulation model</code>.</li>
+<li>In Simple simulation, leave <code>Max samples</code> blank to run until Stop, or enter a count to end naturally after that many readings. No hidden sample cap is applied.</li>
 <li>Dry-run requires a <code>Planning model</code>. <code>Start</code> changes to <code>Preview plan</code>; the plan appears in Status details. Previewing clears samples left on screen by an earlier run.</li>
 </ul>
 <p>Execution mode is page-local and cannot be changed while a Start or Preview request is pending or a run is active. Reloading always returns to Real. Simulation and dry-run are useful no-hardware checks, not live-hardware validation evidence.</p>

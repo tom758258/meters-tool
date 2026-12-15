@@ -85,15 +85,16 @@ VISA I/O。若資源本身沒有指定 simulator 型號，請提供
 <code>--model 34460A</code> 或 <code>--model 34461A</code>。</p>
 <p>使用 <code>--simulate</code> 搭配 <code>SIM::34461A</code> 這類 deterministic simulator resource，
 可在沒有真實硬體的情況下執行 acquisition workflow。
-Simple 模擬必須指定 <code>--max-samples</code>，但選用 <code>--streaming --json</code> 時可以省略，
-持續擷取直到 Stop；明確指定筆數時，仍會在取得該筆數後自然結束，不會套用隱藏上限。
-試用無限模式時，請安排有界限的停止條件。</p>
+無論是否使用 <code>--streaming</code>，Simple 模擬皆可省略 <code>--max-samples</code>，持續擷取直到 Stop；
+明確指定筆數時，會在取得該筆數後自然結束，不會套用隱藏上限。
+試用無限模式時，請安排有界限的停止條件。互動操作可使用 Ctrl+C，也可使用既有的 Stop 指令；
+自動化作業請持續讀取 stdout。</p>
 <p>External 模擬會在 Armed 後依內部節奏自動產生虛擬觸發，不需手動注入或設定間隔。
 External Custom 每次虛擬觸發產生 <code>sample_count</code> 筆讀值；有限模式
 規劃 <code>trigger_count</code> 次觸發，無限模式持續到 Stop，且仍須指定
 <code>--allow-buffer-overflow-risk</code>。讀值記憶體限制與溢位監測仍然適用。
 模擬不代表真實 External 觸發邊緣時序已通過驗證。
-WebUI／Desktop 保留非 Streaming、有限筆數的 Simple 模擬方式。</p>
+WebUI／Desktop 在非 Streaming 模式下也採用相同的 Simple 模擬筆數規則。</p>
 <p>例如：</p>
 <pre><code class="language-powershell">.\meters-tool.exe start-trigger-record `
   --resource SIM::34461A `

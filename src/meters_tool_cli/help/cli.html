@@ -91,17 +91,19 @@ starting acquisition or performing live VISA I/O. Supply <code>--model 34460A</c
 <code>--model 34461A</code> when the resource does not identify a simulator model.</p>
 <p>Use <code>--simulate</code> with a deterministic simulator resource such as
 <code>SIM::34461A</code> to exercise the acquisition workflow without real hardware.
-Simple simulation requires <code>--max-samples</code> unless <code>--streaming --json</code> is
-selected. With Streaming, omit the count to continue until Stop, or specify it
-to end naturally after that many readings. There is no hidden sample cap.
-Arrange a bounded Stop when trying an infinite run.</p>
+Simple simulation may omit <code>--max-samples</code> with or without <code>--streaming</code> to
+continue until Stop, or specify it to end naturally after that many readings.
+There is no hidden sample cap. Arrange a bounded Stop when trying an infinite
+run. Use Ctrl+C interactively or the existing Stop command; consume stdout
+continuously for automated runs.</p>
 <p>External simulation automatically generates virtual triggers at an internal
 cadence after arming; no manual trigger injection or interval setting is needed.
 External Custom generates <code>sample_count</code> readings per virtual trigger. Finite
 runs plan <code>trigger_count</code> triggers; infinite runs continue until Stop
 and still require <code>--allow-buffer-overflow-risk</code>. Reading-memory limits and
 overflow monitoring still apply. Simulation does not validate real External
-trigger edge timing. WebUI/Desktop retain non-streaming, finite Simple simulation.</p>
+trigger edge timing. WebUI/Desktop follow the same Simple simulation count
+rule without Streaming.</p>
 <p>For example:</p>
 <pre><code class="language-powershell">.\meters-tool.exe start-trigger-record `
   --resource SIM::34461A `
