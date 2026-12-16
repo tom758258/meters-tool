@@ -45,8 +45,10 @@ def test_ci_separates_windows_validation_and_real_packaging_from_release_accepta
         assert f"  {job}" in workflow
     assert "needs: detect-validation-changes" in workflow
     # Each conditional Windows job is gated by its own responsibility
-    # filter, so a release-tooling change cannot trigger the wrapper or
-    # validation-helper jobs that never test it (and vice versa).
+    # filter. The release-acceptance entry boundary cases that depend on
+    # the Python release tooling run in the unconditional Windows matrix
+    # boundary smoke (see the marker contract below), so a release-tooling
+    # change does not need to trigger the full wrapper job.
     assert "steps.filter.outputs.windows_validation" in workflow
     assert "steps.filter.outputs.packaging_validation" in workflow
     assert "steps.filter.outputs.release_validation" in workflow
@@ -113,9 +115,14 @@ def test_path_filters_cover_safety_changes_without_building_for_simple_docs():
         "scripts/build_desktop.ps1": (False, False, False, True, False),
         "scripts/build_release.ps1": (False, False, True, True, True),
         # Migrated Python release tooling: focused release contracts plus
-        # the real Windows build. desktop_bundle_smoke is imported by the
-        # build entry but only executed during acceptance, so it uses the
-        # desktop-mode smoke rather than the full release-layout build.
+        # the real Windows build. The PowerShell acceptance-entry boundary
+        # cases whose rejection logic now lives in release_tool.py /
+        # release_builders.py are windows_boundary_smoke tests, so the
+        # unconditional Windows matrix runs them on every PR/main push
+        # without triggering the full wrapper job. desktop_bundle_smoke is
+        # imported by the build entry but only executed during acceptance,
+        # so it uses the desktop-mode smoke rather than the full
+        # release-layout build.
         "scripts/release_tool.py": (False, False, True, True, True),
         "scripts/release_builders.py": (False, False, True, True, True),
         "scripts/release_artifacts.py": (False, False, True, True, True),
@@ -135,3 +142,23 @@ def test_path_filters_cover_safety_changes_without_building_for_simple_docs():
     for path, flags in expected.items():
         actual = tuple(affected(filters, path, category) for category in categories)
         assert actual == flags, (path, actual, flags)
+
+
+def test_release_entry_boundary_cases_run_in_windows_matrix_smoke():
+    # The acceptance entry delegates target, version, and output-root
+    # rejection to the Python release tooling, so these real PowerShell
+    # boundary cases must stay in the unconditional Windows matrix smoke;
+    # otherwise a release_tool.py-only change would skip them entirely.
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    assert '-m "not hardware and windows_boundary_smoke"' in workflow
+    wrappers = (ROOT / "tests" / "cli" / "test_cli_wrappers.py").read_text(
+        encoding="utf-8"
+    )
+    for name in (
+        "test_release_acceptance_rejects_mismatched_package_version",
+        "test_release_acceptance_rejects_unknown_target_before_running_commands",
+        "test_release_acceptance_rejects_output_root_outside_tmp_tests",
+    ):
+        assert re.search(
+            rf"@pytest\.mark\.windows_boundary_smoke\ndef {name}\(", wrappers
+        ), name

@@ -100,6 +100,34 @@ def output_path(value, base=None, *, allow_base=False):
     return path
 
 
+def _require_unlinked_under(path, root, label="build output"):
+    """Reject ``path`` if it or any ancestor below ``root`` is a link.
+
+    Checking only the final component is not enough: when an ancestor such
+    as ``dist`` is a symlink/junction to outside the source tree, the
+    lexical path still looks owned while deletion or writes would land in
+    the linked target.  Validate every component before touching anything.
+    """
+    path = Path(os.path.abspath(path))
+    root = Path(os.path.abspath(root))
+    require(
+        path.is_relative_to(root) and path != root,
+        f"Desktop build path must stay under SourceRoot: {path}",
+    )
+    for component in (path, *path.parents):
+        if component == root:
+            break
+        require(
+            not linked(component),
+            f"Refusing to use linked {label}: {component}",
+        )
+    require(
+        path.resolve().is_relative_to(root.resolve()),
+        f"Refusing to use {label} outside SourceRoot: {path}",
+    )
+    return path
+
+
 def clean_env(extra=None):
     env = os.environ.copy()
     for key in (
@@ -420,6 +448,10 @@ def build_bundle(
             (source / notice).is_file(),
             f"Required license notice not found: {source / notice}",
         )
+    # PyInstaller --noconfirm replaces its output/work directories; a
+    # linked child would redirect that deletion outside the source tree.
+    _require_unlinked_under(dist / "meters-tool", dist)
+    _require_unlinked_under(work / "pyinstaller-windows-bundle", work)
 
     invoke(
         "build_windows_bundle",
@@ -449,14 +481,9 @@ def build_bundle(
 
 def _remove_owned(path, source):
     """Remove a builder-owned output directory without following links."""
-    path = Path(os.path.abspath(path))
-    require(
-        path.is_relative_to(source) and path != source,
-        f"Desktop build path must stay under SourceRoot: {path}",
-    )
-    if not path.exists() and not linked(path):
+    path = _require_unlinked_under(path, source)
+    if not path.exists():
         return
-    require(not linked(path), f"Refusing to remove linked build output: {path}")
     if path.is_dir():
         shutil.rmtree(path)
     else:
@@ -545,6 +572,14 @@ def build_desktop(
     shared_bundle = dist_root / "meters-tool"
     desktop_directory = desktop_dist / "win-unpacked"
 
+    # Validate every path that will be deleted, built into, or used as a
+    # working directory before removing anything, so a linked ancestor
+    # (for example dist -> outside the repository) cannot redirect the
+    # cleanup or the npm build into the linked target.
+    for owned in (desktop_dist, shared_bundle):
+        _require_unlinked_under(owned, source)
+    _require_unlinked_under(desktop_root, source, "Desktop directory")
+    _require_unlinked_under(build_root, source)
     for owned in (desktop_dist, shared_bundle):
         _remove_owned(owned, source)
 
@@ -568,9 +603,12 @@ def build_desktop(
         f"Electron directory build did not produce: {desktop_directory}",
     )
     require(shared_bundle.is_dir(), f"Shared Windows bundle not found: {shared_bundle}")
+    _require_unlinked_under(desktop_directory, source)
+    _require_unlinked_under(shared_bundle, source)
     for entry in sorted(shared_bundle.iterdir()):
         require(not linked(entry), f"Linked build output: {entry}")
         target = desktop_directory / entry.name
+        require(not linked(target), f"Linked build output: {target}")
         if entry.is_dir():
             shutil.copytree(entry, target, dirs_exist_ok=True)
         else:

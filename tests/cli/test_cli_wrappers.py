@@ -200,6 +200,7 @@ def test_shared_validation_target_registry_rejects_duplicates():
     assert "Duplicate validation target model_id 'duplicate'" in result.stdout + result.stderr
 
 
+@pytest.mark.windows_boundary_smoke
 def test_release_acceptance_rejects_mismatched_package_version():
     result = run_wrapper(
         "scripts/release-acceptance.ps1",
@@ -225,6 +226,7 @@ def test_release_acceptance_rejects_unknown_target_before_running_commands():
     assert "Unsupported target 'unknown'" in result.stdout + result.stderr
 
 
+@pytest.mark.windows_boundary_smoke
 def test_release_acceptance_rejects_output_root_outside_tmp_tests():
     bad_root = REPO_ROOT / ".tmp_bad_release"
     assert not bad_root.exists()

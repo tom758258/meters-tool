@@ -199,6 +199,44 @@ def test_desktop_builder_merges_shared_bundle_and_validates_layout(source_repo):
         builders.validate_desktop_directory(directory)
 
 
+def test_desktop_builder_refuses_linked_dist_ancestor(source_repo, tmp_path_factory):
+    # Regression: dist itself is a symlink/junction to outside the source
+    # tree while its children are ordinary directories.  Cleanup must be
+    # refused before anything is deleted, preserving external sentinels.
+    root = source_repo
+    external = tmp_path_factory.mktemp("desktop-linked-dist")
+    for name in ("desktop", "meters-tool"):
+        (external / name).mkdir()
+        (external / name / "sentinel.txt").write_text("keep", encoding="utf-8")
+    link = root / "dist"
+    if sys.platform == "win32":
+        # Junctions do not need the symlink privilege on Windows.
+        subprocess.run(
+            ["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(external)],
+            check=True, capture_output=True,
+        )
+    else:
+        link.symlink_to(external, target_is_directory=True)
+    calls = []
+    try:
+        with pytest.raises(RuntimeError, match="linked"):
+            builders.build_desktop(
+                invoke=lambda *args, **kwargs: calls.append(args),
+                require_windows=False,
+                bundle_builder=lambda *args, **kwargs: calls.append(args),
+            )
+        assert calls == []
+        for name in ("desktop", "meters-tool"):
+            assert (external / name / "sentinel.txt").read_text(
+                encoding="utf-8"
+            ) == "keep"
+    finally:
+        if sys.platform == "win32":
+            link.rmdir()
+        else:
+            link.unlink()
+
+
 def test_desktop_builder_stops_when_npm_step_fails(source_repo):
     calls = []
 

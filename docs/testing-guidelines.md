@@ -72,8 +72,13 @@ The `Tests` GitHub Actions workflow runs for pull requests and pushes to
   exact-scope support, stop/cleanup, CLI/Worker, WebUI, and simulation contracts.
 - **Windows Python 3.10, 3.12, and 3.13** run cross-platform Windows-specific
   behavioral contracts and source-level package/layout contracts. Python
-  3.10/3.12 additionally run a small PowerShell-to-Python boundary smoke suite.
-  All Python matrix jobs build the Python distribution and smoke CLI entry points.
+  3.10/3.12 additionally run a small PowerShell-to-Python boundary smoke suite
+  (`windows_boundary_smoke`), which includes the release-acceptance entry
+  rejection cases whose version, target, and output-root checks are delegated
+  to the Python release tooling; this keeps those cases covered on every pull
+  request and `main` push without triggering the full PowerShell validation
+  job for release-tooling-only changes. All Python matrix jobs build the
+  Python distribution and smoke CLI entry points.
 - **Windows PowerShell validation** runs conditionally for Core/CLI Python,
   validation scripts and their tests, and shared dependency/workflow inputs. It owns `windows_powershell`
   tests, wrapper runtime behavior, and preflight/live PlanOnly boundaries.
