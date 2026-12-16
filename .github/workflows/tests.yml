@@ -40,10 +40,17 @@ jobs:
               - 'scripts/live-cli-check.ps1'
               - 'scripts/preflight-cli.ps1'
               - 'scripts/release-acceptance.ps1'
+              - 'scripts/build_release.ps1'
+              - 'scripts/release_tool.py'
+              - 'scripts/release_builders.py'
+              - 'scripts/release_artifacts.py'
+              - 'scripts/desktop_bundle_smoke.py'
+              - '.github/workflows/build-windows.yml'
               - 'tests/cli/test_cli_wrappers.py'
               - 'tests/cli/test_live_artifact_privacy.py'
               - 'tests/packaging/test_validation_helpers.py'
               - 'tests/packaging/test_release_acceptance.py'
+              - 'tests/packaging/test_release_artifacts.py'
               - 'pyproject.toml'
               - 'uv.lock'
               - '.github/workflows/tests.yml'
@@ -51,6 +58,10 @@ jobs:
               - 'src/**'
               - 'desktop/**'
               - 'scripts/build*.ps1'
+              - 'scripts/release_tool.py'
+              - 'scripts/release_builders.py'
+              - 'scripts/release_artifacts.py'
+              - 'scripts/desktop_bundle_smoke.py'
               - 'scripts/meters-tool-windows.spec'
               - 'scripts/generate_help.py'
               - 'docs/help/**'
@@ -60,6 +71,10 @@ jobs:
               - '.github/workflows/build-windows.yml'
             release_layout:
               - 'scripts/build_release.ps1'
+              - 'scripts/release_tool.py'
+              - 'scripts/release_builders.py'
+              - 'scripts/release_artifacts.py'
+              - 'scripts/desktop_bundle_smoke.py'
               - 'desktop/package.json'
               - 'desktop/package-lock.json'
               - 'pyproject.toml'
@@ -99,7 +114,7 @@ jobs:
           PUSH_SHA: ${{ github.sha }}
         run: python scripts/check_changed_whitespace.py
       - name: Run Ruff
-        run: ./.venv/bin/python -m ruff check src tests
+        run: ./.venv/bin/python -m ruff check src tests scripts/release_tool.py scripts/release_builders.py scripts/release_artifacts.py scripts/desktop_bundle_smoke.py
       - name: Check WebUI JavaScript syntax
         run: |
           set -euo pipefail
@@ -285,11 +300,12 @@ jobs:
         run: uv sync --python 3.13 --all-extras --locked --link-mode=copy
       - name: Prepare pytest temp root
         run: python -c "from pathlib import Path; Path('.tmp_tests').mkdir(parents=True, exist_ok=True)"
-      - name: Run release acceptance script contracts
+      - name: Run release tooling contracts
         run: >-
           .\.venv\Scripts\python.exe -m pytest -q -rs
           --basetemp .tmp_tests/ci-release-script-contracts
           tests/packaging/test_release_acceptance.py
+          tests/packaging/test_release_artifacts.py
 
   windows-packaging-smoke:
     name: Windows packaging smoke
