@@ -183,7 +183,10 @@ dist\meters_tool-<version>-py3-none-any.whl
 dist\meters_tool-<version>.tar.gz
 ```
 
-Windows `dev` 相依套件包含 PyInstaller。以 onedir 模式建立共用 CLI、WebUI Launcher 與私有 Desktop host：
+Windows `dev` 相依套件包含 PyInstaller。本節四個 PowerShell 腳本都是薄入口；實際的
+Bundle、Desktop、Release 與正式驗收工作由共用的 Python Release 工具
+（`scripts/release_tool.py` 與 `scripts/release_builders.py`）執行，因此普通建置與
+正式驗收使用同一套 Builder。以 onedir 模式建立共用 CLI、WebUI Launcher 與私有 Desktop host：
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows_bundle.ps1
@@ -244,7 +247,7 @@ Windows ZIP 解壓一次後，即可從單一 `meters-tool-<version>` 目錄執�
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release-acceptance.ps1
 ```
 
-未指定 `-Release` 時使用 `pyproject.toml` 的版本。驗收在未變動的提交上執行完整無硬體測試（含 wrapper）、單次 Release 建置、wheel/sdist/Windows ZIP 與 SHA-256 驗證、乾淨安裝、CLI／Launcher smoke、preflight 及 PlanOnly。通過後會輸出可供發布的版本化產物路徑，但不會自動發布，也不會自動執行 Electron GUI smoke 或實機測試。最後的 `live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight` 只產生計畫，不開啟 VISA。詳細流程見 [測試指南](docs/testing-guidelines.md) 與 [貢獻指南](docs/CONTRIBUTING.md)。
+未指定 `-Release` 時使用 `pyproject.toml` 的版本。驗收在未變動的提交上固定依序執行一次完整無硬體測試（含 wrapper，排除標記為硬體的測試），接著單次 Release 建置、wheel/sdist/Windows ZIP 的 Layout、Metadata、授權與 SHA-256 驗證、以鎖定相依分別乾淨安裝 wheel 與 sdist、封裝 CLI／Launcher／Worker／Host smoke、preflight 及 PlanOnly。驗收不重用先前任何測試結果、不覆寫既有版本目錄，只交接同一次驗收實際建置並驗證通過的原始產物。通過後會輸出可供發布的版本化產物路徑，但不會自動發布，也不會自動執行 Electron GUI smoke 或實機測試。普通 Bundle／Desktop／Release 建置不執行完整測試，也不等於正式驗收；Draft Release 仍是驗收通過後、僅限 main 且需明確要求的手動 workflow 選項。最後的 `live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight` 只產生計畫，不開啟 VISA。詳細流程見 [測試指南](docs/testing-guidelines.md) 與 [貢獻指南](docs/CONTRIBUTING.md)。
 
 ## 測試
 
@@ -261,7 +264,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release-accept
 執行 Ruff 靜態檢查：
 
 ```powershell
-.\.venv\Scripts\python.exe -m ruff check src tests
+.\.venv\Scripts\python.exe -m ruff check src tests scripts/release_tool.py scripts/release_builders.py scripts/release_artifacts.py scripts/desktop_bundle_smoke.py
 ```
 
 執行每日快速無硬體測試：
