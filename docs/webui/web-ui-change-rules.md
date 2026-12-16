@@ -40,6 +40,11 @@ Optional documentation updates:
 
 - `docs/webui/web-ui-change-rules.md`, only when the UI contract itself
   changes or this document becomes stale.
+- When UI labels or behavior change, update `docs/webui/README.md` and
+  `README.zh-TW.md`, `docs/webui/USER_GUIDE.md` and `USER_GUIDE.zh-TW.md`
+  (both languages together), and `docs/webui/localization-contract.md` when
+  keys or surfaces change. Regenerate bundled offline Help from its source
+  documents per `docs/help/README.md`; never hand-edit generated Help HTML.
 
 Keep edits surgical. Do not touch unrelated files.
 
@@ -62,7 +67,7 @@ behavior. Specifically do not change:
 - SCPI commands or command ordering.
 - VISA timeout behavior.
 - Trigger wait strategy.
-- `TRIG:DEL`, `NPLC`, Auto Zero, Auto Range, VM Comp, DCV Input Z behavior.
+- `TRIG:DEL`, `NPLC`, Auto Zero, Auto range, VM Comp, DCV Input Z behavior.
 - Stop/release/local behavior.
 - Hardware trigger timeout handling.
 - Whether hardware-triggered reads use `FETC?`.
@@ -146,6 +151,9 @@ Do not rename, remove, or repurpose these endpoints:
 - `POST /api/runs/current/stop`
 - `POST /api/runs/current/open-csv`
 - `POST /api/csv/select-folder`
+- `POST /api/diagnostics/error-queue`
+- `GET /help/` and the `/help` static mount (bundled offline Help)
+- `/static` static mount (bundled frontend assets)
 
 Do not change request payload names in `app.js` unless the backend and tests
 are intentionally changed by a separate approved backend task.
@@ -164,6 +172,7 @@ Important payload fields currently sent by the UI include:
 
 - `resource`
 - `instrument_model`
+- `visa_library`
 - `simulate` for simulated runtime requests
 - `csv_enabled`
 - `csv`
@@ -215,7 +224,8 @@ Execution mode is page-local and defaults to `Real` on every load. Real uses
 explicit supported model, and sends a deterministic no-hardware simulator
 resource. Dry-run uses `POST /api/plan`, requires an explicit supported model,
 and must not create an active run or repopulate Live data. Disable execution
-mode controls while a Start or Preview request is pending or a run is active;
+mode controls while a Start, Preview, or Error Queue request is pending or a
+run is active;
 keep the event guard simple.
 
 ## DOM And Form Contract To Preserve
@@ -227,74 +237,49 @@ CSS colors, layout measurements, helper function names, local JavaScript
 variable names, or panel copy as a substitute for behavioral coverage. See the
 root [Testing Guidelines](../testing-guidelines.md).
 
-Important IDs:
+Important IDs, grouped by area (the full set in `index.html`; do not rename
+them without updating `dom.js`, tests, and docs together):
 
-- `run-form`
-- `refresh-resources`
-- `csv-enabled-checkbox`
-- `select-csv-folder`
-- `start-run`
-- `trigger-run`
-- `stop-run`
-- `open-csv`
-- `status-state`
-- `status-captured`
-- `status-errors`
-- `status-csv`
-- `latest-status`
-- `toggle-status-details`
-- `status-details`
-- `fatal-error`
-- `cleanup-status`
-- `raw-status`
-- `dry-run-plan-result`
-- `dry-run-plan`
-- `resource`
-- `resource-select`
-- `instrument-model`
-- `execution-model-label`
-- `execution-model-help`
-- `measurement`
-- `measurement-range`
-- `range-unit`
-- `range-suffix`
-- `nplc-field`
-- `nplc`
-- `ac-bandwidth-container`
-- `ac-bandwidth`
-- `gate-time-container`
-- `gate-time`
-- `freq-period-timeout-container`
-- `freq-period-timeout`
-- `current-terminal-container`
-- `current-terminal`
-- `trigger-mode`
-- `timer-trigger-checkbox`
-- `sw-min-interval-container`
-- `sw-queue-max-container`
-- `timer-interval-container`
-- `trigger-metadata-container`
-- `trigger-metadata`
-- `trigger-options-panel`
-- `live-data-summary`
-- `live-data-run`
-- `live-latest-value`
-- `live-latest-meta`
-- `live-latest-time`
-- `live-latest-trigger`
-- `live-trend-chart`
-- `live-chart-empty`
-- `live-samples-body`
-- `live-selected-sample`
-- `live-sample-details`
-- `toggle-live-chart`
-- `live-chart-shell`
-- `toggle-live-stats`
-- `live-stats-grid`
-- `toggle-live-samples`
-- `live-table-wrap`
-- `live-sample-metadata`
-- `close-live-sample-details`
+- Toolbar: `theme-toggle`, `theme-toggle-label`, `locale-toggle`,
+  `locale-toggle-label`, `help-button`
+- Device / Resource: `device-resource-section`, `device-resource-summary`,
+  `supported-devices-toggle`, `supported-devices-panel`,
+  `supported-devices-title`, `supported-devices-body`,
+  `device-options-toggle`, `device-options-panel`, `device-options-title`,
+  `visa-library`, `execution-model-label`, `instrument-model`,
+  `execution-model-help`, `model-support-summary`, `model-support-status`,
+  `model-support-open`, `model-support-limits`, `model-support-pending`,
+  `error-queue-heading`, `error-queue-max-reads`, `read-error-queue`,
+  `toggle-device-resource`, `device-resource-body`, `resource`,
+  `resource-select`, `refresh-resources`
+- Run / Output / Measurement / Trigger: `run-form`, `measurement`,
+  `trigger-mode`, `csv-enabled-checkbox`, `select-csv-folder`,
+  `csv-path-input`, `csv-format`, `csv-elapsed`, `csv-delta`,
+  `range-container`, `range-unit`, `measurement-range`, `range-suffix`,
+  `auto-zero-container`, `nplc-field`, `nplc`, `ac-bandwidth-container`,
+  `ac-bandwidth`, `gate-time-container`, `gate-time`,
+  `freq-period-timeout-container`, `freq-period-timeout`,
+  `current-terminal-container`, `current-terminal`, `trigger-options-panel`,
+  `timer-trigger-checkbox`, `sw-min-interval-container`,
+  `sw-queue-max-container`, `timer-interval-container`,
+  `trigger-metadata-container`, `trigger-metadata`
+- Live data / Status / actions: `live-data-heading`, `live-data-summary`,
+  `status-state`, `status-captured`, `status-errors`, `status-overflow`,
+  `status-integrity`, `status-csv`, `start-run`, `trigger-run`, `stop-run`,
+  `open-csv`, `webui-state-indicator`, `command-state-indicator`,
+  `live-state-indicator`, `live-latest-value`, `live-latest-time`,
+  `live-latest-trigger`, `toggle-live-chart`, `live-chart-content`,
+  `live-chart-scale-mode`, `live-chart-scale-mode-help`,
+  `live-chart-manual-span-field`, `live-chart-manual-span`,
+  `live-chart-scale-info`, `live-chart-shell`, `live-trend-chart`,
+  `live-chart-empty`, `toggle-live-stats`, `live-stats-grid`, `live-stat-min`,
+  `live-stat-average`, `live-stat-max`, `live-stat-span`, `live-stat-std-dev`,
+  `live-stat-sample`, `toggle-live-samples`, `live-table-wrap`,
+  `live-samples-body`, `live-sample-metadata`, `live-selected-sample`,
+  `close-live-sample-details`, `live-sample-details`, `toggle-status-details`,
+  `latest-status`, `error-queue-summary`, `status-details`, `fatal-error`,
+  `cleanup-status`, `dry-run-plan-result`, `dry-run-plan`,
+  `error-queue-result`, `error-queue-details`, `raw-status`
 
 Important UI scoping attributes:
 
@@ -313,15 +298,20 @@ values are not submitted from inactive modes.
 
 The UI may look different, but these behaviors must remain true:
 
-- Start refuses to run until a VISA resource is entered or selected.
+### Device, model, and backend
+
+- In `Real` mode, Start refuses to run until a VISA resource is entered or
+  selected. Simulate and Dry-run instead require an explicit supported model
+  and no VISA resource.
 - Scan Device calls `/api/resources?verify=true&live_only=true`.
 - Selecting a live resource copies it into the VISA resource input.
 - Measurement options are populated from `/api/capabilities`.
 - The Expected model selector reloads `/api/capabilities?model=<model>` only
   for explicit 34460A/34461A choices; Auto sends no `instrument_model` and
   relies on backend Start IDN preflight.
-- The selector wording stays `Expected model`, `Auto-detect`, `Require 34460A`,
-  and `Require 34461A`.
+- The selector's canonical values stay unchanged; its display wording is
+  localized (`Expected model` / `Auto-detect` / `Require 34460A` in English,
+  `預期型號` / `自動偵測` / `要求 34460A` in Traditional Chinese).
 - Scanned live resource metadata may reload capabilities while Auto is
   selected, but it must not overwrite an explicitly selected expected model.
 - `/api/capabilities?model=34460A` must surface the limited 34460A profile:
@@ -338,11 +328,13 @@ The UI may look different, but these behaviors must remain true:
 - Device options exposes System VISA (default) and PyVISA-py (`@py`) only.
   Pass `visa_library` through scan, verify, Start, and Preview. Backend changes
   invalidate old scan/capability responses and resources; lock selection while
-  Start/Preview is pending or a run is active. The Supported devices panel uses
+  Start/Preview/Error Queue is pending or a run is active. The Supported devices panel uses
   an independent viewing filter backed by Core Product-open metadata.
 - Do not infer LAN/TCPIP or pyvisa-py `@py` support from USB/system-VISA
   support. Exact model/transport/backend support remains defined by Core and
   the canonical support matrix in `docs/core/supported-models.md`.
+### Measurement
+
 - Range choices are populated from the selected measurement definition.
 - NPLC choices are populated from the selected measurement definition.
 - NPLC is hidden/disabled when unsupported.
@@ -353,17 +345,24 @@ The UI may look different, but these behaviors must remain true:
   Frequency also shows Timeout. Period and other measurements hide and disable
   Timeout.
 - Current measurements show current terminal where supported.
+### Trigger
+
 - Non-custom trigger modes show `max_samples`.
 - `software` mode shows `timer_interval_s` only when Timer trigger is checked.
-- Custom trigger modes show trigger count, sample count, buffer drain size,
-  and buffer overflow risk.
-- External trigger modes show hardware slope and delay.
+- Custom trigger modes show trigger count, infinite trigger count, sample
+  count, buffer drain size, monitor overflow, stop on overflow, and buffer
+  overflow risk.
+- External trigger modes show hardware slope, hardware delay, and trigger
+  timeout.
 - Software-triggered manual modes show software minimum interval, software queue
   max, and trigger metadata. These controls are hidden/disabled while the
   software timer is enabled.
 - The Trigger button appears only for manual software-triggered modes:
   `software` without Timer trigger, and `software-custom`.
 - Stop calls `POST /api/runs/current/stop`.
+
+### CSV
+
 - The default-checked CSV output control sends `csv_enabled`. Clearing it
   disables the CSV path, Select, format and time controls without clearing their
   current values. The expanded Output Settings panel follows Run Setup, shares
@@ -372,6 +371,8 @@ The UI may look different, but these behaviors must remain true:
   current or latest completed CSV path, not a frontend-supplied path.
 - Select CSV folder calls `POST /api/csv/select-folder` and fills the existing
   CSV input with the returned timestamped path when a folder is selected.
+### Live data and Status
+
 - Live data and status updates are driven by Server-Sent Events (SSE) via
   `GET /api/runs/current/events` as the primary mechanism, falling back to
   polling `GET /api/runs/current` every 1s if the SSE connection is lost or
@@ -387,9 +388,11 @@ The UI may look different, but these behaviors must remain true:
   instrument or read the CSV to update the live view.
 - A stopped run keeps its Live data sample window until the next Start creates
   a fresh run.
+### Labels and omitted controls
+
 - Blankable input and textarea labels may show `(Optional)`. Do not mark fields
   optional if they are required in the current mode, such as VISA resource,
-  Range when Auto Range is off, custom trigger count/sample count, or Timer
+  Range when Auto range is off, custom trigger count/sample count, or Timer
   interval when Timer trigger is checked.
 - Group a field title and its optional marker in the existing `.label-title`
   wrapper so they remain inline at ordinary widths and wrap naturally only
@@ -447,6 +450,13 @@ Run the narrowest relevant checks first:
 .\.venv\Scripts\python.exe -m pytest tests/webui/test_webui_api.py tests/webui/test_webui_static.py -q -p no:cacheprovider
 ```
 
+Add the focused test files for the surface you touched, for example
+`test_webui_i18n.py`, `test_webui_locale_switching.py`,
+`test_webui_presentation_i18n.py`, `test_webui_run_form_i18n.py` (language),
+`test_webui_theme.py` (theme), `test_webui_help.py` (Help),
+`test_webui_error_queue_api.py` (Error Queue), and
+`test_webui_live_chart_math.py` (chart scale).
+
 If any JavaScript module changed, also run:
 
 ```powershell
@@ -482,12 +492,24 @@ If you can run the app locally, verify:
 - Live data latest value, chart, table, and sample details update after a
   simulated or real sample is captured.
 - Optional markers appear only on blankable inputs/textarea fields.
+- Language toggle switches English / Traditional Chinese immediately without
+  reload, API requests, or form/run reset; theme cycles System/Light/Dark.
+- `Help` opens the bundled guide in the current language (new tab in Browser
+  WebUI, system browser in Desktop).
+- Backend selection (System VISA / PyVISA-py), Supported devices filter, and
+  resource support labels update without changing the run form unexpectedly.
+- `Read Error Queue` works in Real (with a resource), Simulate, and Dry-run,
+  and locks execution-mode/backend/Scan controls while pending.
+- CSV format (`Data`/`Full`) and elapsed/delta time columns send the expected
+  payload; execution modes Real/Simulate/Dry-run behave as documented.
+- Live chart scale modes (Auto deviation, Auto absolute, Manual span, Range
+  step) render, with Range step gated on Auto range off plus a manual Range.
 - Mobile width around 390 px does not overlap text or controls.
 - Desktop width around 1280 px remains scannable.
 
 Do not perform real-instrument high-risk trigger experiments unless the user
 explicitly asks. If an instrument is connected and the user requests a smoke
-test, start with low-risk immediate mode, Auto Range on, `max_samples=1`.
+test, start with low-risk immediate mode, Auto range on, `max_samples=1`.
 
 ## Completion Summary
 

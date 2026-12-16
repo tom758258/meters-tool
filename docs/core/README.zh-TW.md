@@ -67,9 +67,11 @@ Canonical 型號與穩定型號 ID 彼此相關，但用途不同。像 `Keysigh
 1. 偵測到的型號設定檔；
 2. 確切的 transport 與 VISA backend scope；
 3. 正規化後的 measurement feature；
-4. 有效的 trigger-mode feature。
+4. 有效的 trigger-mode feature；
+5. Custom acquisition feature（要求 infinite count 或 overflow 處理，
+   即 monitor／stop-on-overflow 時）。
 
-某個連線 scope 的支援不會自動開放另一個 scope。例如，USB/system-VISA 的支援不會自動開放 LAN/system-VISA 或 LAN/pyvisa-py。
+某個連線 scope 的支援不會自動開放另一個 scope。例如，USB/system-VISA 的支援不會自動開放 TCPIP/system-VISA 或 TCPIP/PyVISA-py。
 
 Core 是配接器與直接呼叫端的最終支援與安全閘門。`run_start_session()` 會在連接 backend 與設定儀器前，再次執行最終請求驗證與支援政策檢查。不受支援或非 Product-open 的確切 scope 必須 fail closed。Simulator 只驗證確定性的無硬體合約與工作流程，不代表實機量測準確度或硬體支援。
 
@@ -98,11 +100,11 @@ Frequency 與 Period 刻意採用不同的 Timeout 設定行為。Frequency 支�
 | `meters_tool_core.support_policy` | 確切實機支援查找、feature requirements、metadata 驗證與政策執行閘門 |
 | `meters_tool_core.session` | 執行階段事件、結果、控制面介面與停止控制 |
 | `meters_tool_core.runner` | 透過 `run_start_session()` 進行最終執行階段協調 |
+| `meters_tool_core.start_resolution` | CLI 與 WebUI 配接器使用的 start-profile 解析（`resolve_start_profile()`） |
 
-這些模組用來說明權責；下游配接器仍應優先使用文件定義的 package-root import，不應依賴 submodule 中只供實作使用的 helper。
+這些模組用來說明權責；下游配接器仍應優先使用文件定義的 package-root import，不應依賴 submodule 中只供實作使用的 helper。文件定義的配接器入口中，位於 package root 之外的是 `meters_tool_core.start_resolution.resolve_start_profile`，由 CLI 與 WebUI 直接 import；它不是 package-root export。（配接器內部也會 import 其他 Core submodule，那些屬實作細節，不是公開 API。）
 
 不得將內部 helper、測試 hook 或相容 alias 描述為公開 API。確切的 package-root export 清單由 `src/meters_tool_core/__init__.py` 定義，並記錄於 [Core 整合](integration.md#public-imports)。
-
 
 ## 驗證
 

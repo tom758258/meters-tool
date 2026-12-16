@@ -4,7 +4,7 @@
 
 Meters Tool 是供支援的數位萬用電表使用的 Python 資料擷取與紀錄工具，涵蓋 Keysight 34460A 與 34461A；確切的產品支援範圍請參閱 [支援型號](docs/core/supported-models.zh-TW.md)。單一發行套件 `meters-tool` 包含獨立的 Core、CLI 與 WebUI 套件。
 
-支援 VISA 的 DC／AC 電壓與電流、DC 電壓比、頻率、週期，以及 2 線式／4 線式電阻量測。預設每筆樣本輸出時間戳記、數值及單位的精簡 `data` CSV；若需保留觸發與量測 metadata，可用 CLI `--csv-format full` 或 WebUI/Desktop `Full`，並可附加 elapsed 與 sample interval 欄位。CLI `--no-csv` 或 WebUI `CSV 輸出` 可停用 CSV；CLI `--streaming --json` 預設不儲存 CSV，需指定 `--csv PATH` 才會儲存。
+支援 VISA 的 DC／AC 電壓與電流、DC 電壓比、頻率、週期，以及 2 線式／4 線式電阻量測。預設每筆樣本輸出時間戳記、數值及單位的精簡 `Data（量測資料）` CSV；若需保留觸發與量測 metadata（中繼資料），可用 CLI `--csv-format full` 或 WebUI/Desktop `Full（完整紀錄）`，並可附加「經過時間（s）」與「取樣間隔 Δt（s）」欄位。CLI `--no-csv` 或 WebUI `CSV 輸出` 可停用 CSV；CLI `--streaming --json` 預設不儲存 CSV，需指定 `--csv PATH` 才會儲存。
 
 System VISA 需要另行安裝執行環境；隨附的 PyVISA-py 可用於正式支援的 34461A TCPIP 連線。dry-run 與模擬模式不需要 VISA 執行環境。
 
@@ -19,9 +19,9 @@ System VISA 需要另行安裝執行環境；隨附的 PyVISA-py 可用於正式
 * 使用 CLI 與 WebUI/Desktop 提供的英文、繁體中文內建離線說明／使用指南
 * 在瀏覽器 WebUI 即時切換英文與繁體中文，不重新載入頁面或重設執行、表單、樣本、圖表及 UI 狀態，並記住語言選擇
 * 輸出 JSON 與 JSONL，供自動化、agent 及 orchestrator 使用
-* 預設輸出含時間戳記的 CSV，可用 CLI `--no-csv` 或 WebUI `CSV 輸出` 核取方塊停用
+* 預設輸出含時間戳記的 CSV，並提供完整格式與停用選項（見上）
 
-實機啟動透過 `*IDN?` 偵測型號；手動指定的型號僅用於預期型號比對，不能解鎖其他儀器功能。Core 依型號、傳輸方式、Backend、量測與觸發模式執行 fail-closed 支援檢查；詳見 [支援型號](docs/core/supported-models.zh-TW.md)。
+實機啟動透過 `*IDN?` 偵測型號；手動指定的型號僅用於預期型號比對，不能解鎖其他儀器功能。Core 依型號、傳輸方式、後端、量測與觸發模式執行 fail-closed 支援檢查；詳見 [支援型號](docs/core/supported-models.zh-TW.md)。
 
 ## 專案結構
 
@@ -45,6 +45,7 @@ tests/
   cli/
   help/
   packaging/
+  tooling/
   webui/
 docs/
   architecture/
@@ -85,9 +86,6 @@ cd path\to\meters-tool
 
 ```powershell
 py -m pip install --user uv
-```
-
-```powershell
 uv --version
 ```
 
@@ -95,9 +93,6 @@ uv --version
 
 ```powershell
 uv venv .venv
-```
-
-```powershell
 uv sync --all-extras --link-mode=copy
 ```
 
@@ -166,7 +161,7 @@ Desktop 開發模式透過專案 `.venv` 使用同一個私有 FastAPI/WebUI hos
 
 ### 實機 VISA 後端
 
-實機預設透過 `pyvisa.ResourceManager("@ivi")` 使用 System VISA；CLI 可指定 `--visa-library "@py"`，WebUI/Desktop 可在`Device options`（裝置選項） > `VISA Backend`（VISA 後端）選擇 PyVISA-py。沒有自動 fallback，也不會依 `PYVISA_LIBRARY` 改選後端。`@py` 僅正式支援 34461A TCPIP；System VISA 支援 34461A USB／TCPIP 與 34460A USB 已登錄的功能。Windows 封裝隨附 PyVISA-py，以及用於 LAN 資源探索的 `psutil`／`zeroconf`；不含額外 USB 驅動。詳細操作請參閱 [CLI README](docs/cli/README.zh-TW.md) 與 [WebUI README](docs/webui/README.zh-TW.md)。
+實機預設透過 `pyvisa.ResourceManager("@ivi")` 使用 System VISA；CLI 可指定 `--visa-library "@py"`，WebUI/Desktop 可在 `Device options`（裝置選項） > `VISA Backend`（VISA 後端）選擇 PyVISA-py。沒有自動 fallback，也不會依 `PYVISA_LIBRARY` 改選後端。`@py` 僅正式支援 34461A TCPIP；System VISA 支援 34461A USB／TCPIP 與 34460A USB 已登錄的功能。Windows 封裝隨附 PyVISA-py，以及用於 LAN 資源探索的 `psutil`／`zeroconf`；不含額外 USB 驅動。詳細操作請參閱 [CLI README](docs/cli/README.zh-TW.md) 與 [WebUI README](docs/webui/README.zh-TW.md)。
 
 ## 建置
 
@@ -247,11 +242,23 @@ Windows ZIP 解壓一次後，即可從單一 `meters-tool-<version>` 目錄執�
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release-acceptance.ps1
 ```
 
-未指定 `-Release` 時使用 `pyproject.toml` 的版本。驗收在未變動的提交上固定依序執行一次完整無硬體測試（含 wrapper，排除標記為硬體的測試），接著單次 Release 建置、wheel/sdist/Windows ZIP 的 Layout、Metadata、授權與 SHA-256 驗證、以鎖定相依分別乾淨安裝 wheel 與 sdist、封裝 CLI／Launcher／Worker／Host smoke、preflight 及 PlanOnly。驗收不重用先前任何測試結果、不覆寫既有版本目錄，只交接同一次驗收實際建置並驗證通過的原始產物。通過後會輸出可供發布的版本化產物路徑，但不會自動發布，也不會自動執行 Electron GUI smoke 或實機測試。普通 Bundle／Desktop／Release 建置不執行完整測試，也不等於正式驗收；Draft Release 仍是驗收通過後、僅限 main 且需明確要求的手動 workflow 選項。最後的 `live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight` 只產生計畫，不開啟 VISA。詳細流程見 [測試指南](docs/testing-guidelines.md) 與 [貢獻指南](docs/CONTRIBUTING.md)。
+未指定 `-Release` 時使用 `pyproject.toml` 的版本。驗收在未變動的提交上依固定順序執行下列步驟：
+
+1. 確認 Git 工作樹乾淨且已提交。
+2. 依序執行一次完整無硬體測試（含 wrapper，排除標記為硬體的測試）；不重用先前任何測試結果。
+3. 單次建置 Release 產物，不覆寫既有版本目錄。
+4. 驗證 wheel、sdist 與 Windows ZIP 的檔案配置、metadata（中繼資料）、授權與 SHA-256，接著執行封裝 CLI、Launcher、Worker 與 Host smoke。
+5. 以鎖定相依分別將 wheel、sdist 乾淨安裝至獨立環境。
+6. 執行 preflight，最後以 `live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight` 只產生計畫，不開啟 VISA。
+7. 確認提交未變動，並複驗同一次驗收所交接原始產物的最終 SHA-256。
+
+驗收通過後會輸出可供發布的版本化產物路徑，但不會自動發布，也不會自動執行 Electron GUI smoke 或實機測試。普通 Bundle、Desktop 與 Release 建置不執行完整測試，也不等於正式驗收。
+
+Draft Release 仍是驗收通過後、僅限 main 且需明確要求的手動 workflow 選項。建立 Draft 前，workflow 會依驗收提交重新驗證下載的產物與驗收報告，並檢查 main 仍等於該提交、版本 tag 與既有 Release 尚未被占用。詳細流程見 [測試指南](docs/testing-guidelines.md) 與 [貢獻指南](docs/CONTRIBUTING.md)。
 
 ## 測試
 
-`scripts/preflight-cli.ps1` 執行無硬體檢查；`scripts/live-cli-check.ps1` 僅用於操作人員明確核准的實機驗證。Suite 包含 `full`（Finite Custom：34460A 16 案例、34461A 20 案例），以及分開執行的 `infinite-custom`、`overflow` 和 `worker-streaming`（使用 `--streaming --json` 檢查 Active 邊界）。詳見 [CLI 驗證 Suite 矩陣](docs/cli/README.zh-TW.md#cli-驗證腳本)。`-PlanOnly` 不開啟 VISA；實機測試必須提供明確 Resource 並完成人工確認。
+`scripts/preflight-cli.ps1` 執行無硬體檢查；`scripts/live-cli-check.ps1` 僅用於操作人員明確核准的實機驗證。Suite 包含 `full`（共 34460A 16 案例、34461A 20 案例：Basic、Frequency/Period、適用時的 External 與 Finite Custom），以及分開執行的 `infinite-custom`、`overflow` 和 `worker-streaming`（使用 `--streaming --json` 檢查 Active 邊界）。詳見 [CLI 驗證 Suite 矩陣](docs/cli/README.zh-TW.md#cli-驗證腳本)。`-PlanOnly` 不開啟 VISA；實機測試必須提供明確 Resource 並完成人工確認。
 
 開發時先執行各元件的 focused tests：
 
@@ -273,7 +280,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release-accept
 .\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --ignore=tests\cli\test_cli_wrappers.py
 ```
 
-Windows CI 會另行執行 `tests\cli\test_cli_wrappers.py`；完整 `release-acceptance.ps1` 只在正式發布前執行。
+Windows CI 在 Python 3.10／3.12 不依 path filter 執行 `tests\cli\test_cli_wrappers.py` 的 wrapper boundary smoke 子集；完整 wrapper 測試依 path filter 條件執行（見 [測試指南](docs/testing-guidelines.md)）。完整 `release-acceptance.ps1` 只在正式發布前執行。
 
 若 pytest 遇到 Windows 暫存目錄權限問題，改用專案內 `.tmp_tests`：
 

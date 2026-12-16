@@ -31,8 +31,7 @@ System VISA requires a separate runtime; bundled PyVISA-py supports the Product-
 * Switch browser WebUI languages without reloading or resetting runs, forms, samples,
   charts, or UI state; the choice persists
 * Produce JSON and JSONL for automation, agents, and orchestrators
-* Write timestamped CSV by default; disable it with CLI `--no-csv` or the WebUI
-  `CSV output` checkbox
+* Write timestamped CSV by default, with full-format and opt-out options (see above)
 
 Live sessions detect the model through `*IDN?`; a selected model is only an
 expected-model guard, not a capability override. Core enforces fail-closed support by
@@ -62,6 +61,7 @@ tests/
   cli/
   help/
   packaging/
+  tooling/
   webui/
 docs/
   architecture/
@@ -102,9 +102,6 @@ Install uv if needed and verify it:
 
 ```powershell
 py -m pip install --user uv
-```
-
-```powershell
 uv --version
 ```
 
@@ -112,9 +109,6 @@ Create the virtual environment and sync development/test dependencies from `uv.l
 
 ```powershell
 uv venv .venv
-```
-
-```powershell
 uv sync --all-extras --link-mode=copy
 ```
 
@@ -282,28 +276,43 @@ Git tree:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release-acceptance.ps1
 ```
 
-Without `-Release`, the version comes from `pyproject.toml`. On the unchanged commit,
-acceptance always runs the complete no-hardware suite once, in order (including
-wrappers; hardware-marked tests excluded), then one release build,
-wheel/sdist/Windows ZIP layout, metadata, license and SHA-256 checks, separate
-clean wheel/sdist installs with locked dependencies, packaged CLI/Launcher/
-Worker/Host smoke, preflight, and PlanOnly. It never reuses test results from an
-earlier run, never overwrites an existing version directory, and hands off only
-the original artifacts built and verified by that same run. It prints the passing
-artifact path but does not publish a release or
-automatically perform Electron GUI smoke or live-instrument testing. Ordinary
-bundle/Desktop/release builds do not run the full suite and are not formal
-acceptance; a Draft Release remains an explicitly requested, main-only manual
-workflow option after a passing acceptance. Its final
-`live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight` only generates plans and
-never opens VISA. See [Testing Guidelines](docs/testing-guidelines.md) and
+Without `-Release`, the version comes from `pyproject.toml`. Acceptance runs
+these steps in fixed order on the unchanged commit:
+
+1. Verify a clean, committed Git tree.
+2. Run the complete no-hardware suite once, in order, including wrappers and
+   excluding hardware-marked tests; no earlier test result is reused.
+3. Build the release artifacts once, without overwriting an existing version
+   directory.
+4. Check the wheel, sdist, and Windows ZIP layout, metadata, licenses, and
+   SHA-256 digests, then run packaged CLI, Launcher, Worker, and Host smoke.
+5. Install the wheel and then the sdist separately into clean environments
+   with locked dependencies.
+6. Run preflight, ending with
+   `live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight`, which only
+   generates plans and never opens VISA.
+7. Verify the commit is unchanged and re-check the final SHA-256 digests of
+   the original artifacts handed off by this same run.
+
+Acceptance prints the passing artifact path but does not publish a release and
+does not automatically perform Electron GUI smoke or live-instrument testing.
+Ordinary bundle, Desktop, and release builds do not run the full suite and are
+not formal acceptance.
+
+A Draft Release remains an explicitly requested, main-only manual workflow
+option after a passing acceptance. Before creating the Draft, the workflow
+re-verifies the downloaded artifacts and acceptance report against the accepted
+commit, and checks that `main` still equals that commit and that the version
+tag and any existing Release for it are unused. See
+[Testing Guidelines](docs/testing-guidelines.md) and
 [Contributing](docs/CONTRIBUTING.md).
 
 ## Test
 
 `scripts/preflight-cli.ps1` runs no-hardware checks; `scripts/live-cli-check.ps1` is for
-explicitly operator-approved live validation. Suites include `full` (Finite Custom: 16
-cases on 34460A, 20 on 34461A) plus separate `infinite-custom`, `overflow`, and
+explicitly operator-approved live validation. Suites include `full` (16 cases
+in total on 34460A, 20 on 34461A: Basic, Frequency/Period, External where
+applicable, and Finite Custom) plus separate `infinite-custom`, `overflow`, and
 `worker-streaming` (`--streaming --json`, Active-boundary check). See the
 [CLI validation suite matrix](docs/cli/README.md#cli-validation-scripts). `-PlanOnly`
 never opens VISA; live runs require an exact resource and interactive confirmation.
@@ -328,7 +337,10 @@ Run the daily fast no-hardware suite:
 .\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --ignore=tests\cli\test_cli_wrappers.py
 ```
 
-Windows CI tests `tests\cli\test_cli_wrappers.py` separately; run full
+Windows CI runs the wrapper boundary-smoke subset of
+`tests\cli\test_cli_wrappers.py` on Python 3.10/3.12 without a path filter;
+the complete wrapper tests run conditionally by path filter (see
+[Testing Guidelines](docs/testing-guidelines.md)). Run full
 `release-acceptance.ps1` only before a formal release.
 
 If Windows temporary-directory permissions block pytest, use `.tmp_tests`:

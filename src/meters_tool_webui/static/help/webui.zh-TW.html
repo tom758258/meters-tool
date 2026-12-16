@@ -97,12 +97,16 @@ Launcher、不需要選擇 Port，也不需要手動在瀏覽器輸入 URL。啟
 <p>Launcher 會自動啟動。它會從 <code>8767</code> 開始，必要時最多嘗試 100 個本機
 Port，等待 WebUI ready 後，再以實際成功 bind 的 Port 開啟瀏覽器。其他已
 執行的 Meters Tool WebUI 會被視為 Port 擁有者，不會被重用。</p>
-<p>正常啟動期間不需要連接埠（Port）視窗或開始（Start）操作。啟動後會顯示一個包含實際 URL
-與結束啟動器（<code>Quit</code>）的小視窗。使用完畢時請按 <code>Quit</code>，讓作用中 run 的清理完成後再
+<p>正常啟動期間不需要 Port 視窗或 <code>Start</code>（開始）操作。啟動後會顯示一個包含實際 URL
+與 <code>Quit</code>（結束）的小視窗。使用完畢時請按 <code>Quit</code>，讓作用中 run 的清理完成後再
 關閉本機伺服器。</p>
-<p>只有全部自動候選都無法使用時，才會顯示完整 Port 視窗。候選無法使用是指該 Port
-已被占用，或 Windows 拒絕 bind 該 Port。請輸入 <code>1</code> 到 <code>65535</code> 的其他 Port 並按
-開始（<code>Start</code>）。每次手動重試只會嘗試該 Port 一次；失敗時視窗會保留，供您修改後重試。</p>
+<p>自動搜尋只略過已被占用、或因權限被 Windows 拒絕 bind 的 Port；其他 bind 錯誤會
+立即以 <code>Start failed</code> 結束啟動。只有全部自動候選都如此被略過時，才會顯示完整
+Port 視窗，其中有 <code>Use default port 8767</code> 核取方塊（重新勾選會把 Port 重設為
+<code>8767</code>）、URL、<code>Start</code> 與 <code>Quit</code>。請輸入 <code>1</code> 到 <code>65535</code> 的其他 Port 並按
+<code>Start</code>（開始）。每次手動重試只會嘗試該 Port 一次；失敗時視窗會保留，供您修改後
+重試。若 Launcher 以固定 Port 啟動且發生衝突，顯示錯誤後 Launcher 隨即結束、視窗
+關閉；請換一個 Port 重新啟動。</p>
 <p>如果瀏覽器沒有自動開啟，請手動開啟此網址：</p>
 <pre><code class="language-text">http://127.0.0.1:8767/
 </code></pre>
@@ -187,18 +191,18 @@ Port，等待 WebUI ready 後，再以實際成功 bind 的 Port 開啟瀏覽器
 <td>不使用或查詢真實 VISA 硬體。</td>
 </tr>
 <tr>
-<td>無硬體預覽（Dry-run）</td>
-<td>驗證規劃，不啟動擷取。</td>
+<td><code>Dry-run</code></td>
+<td>驗證規劃，不啟動擷取（無硬體預覽）。</td>
 <td>不建立作用中的作業、不執行實機 VISA I/O、不產生即時取樣。</td>
 </tr>
 </tbody>
 </table>
 <ul>
 <li>模擬：必須在模擬型號（Simulation model）選擇 34460A 或 34461A。</li>
-<li>一般（Simple）模擬：最大取樣數（Max samples）留白時持續執行直到停止（Stop）；輸入筆數則在取得該筆數後自然結束。不會套用隱藏的取樣上限。</li>
-<li>無硬體預覽（Dry-run）：必須在規劃型號（Planning model）選擇型號。開始（Start）按鈕會改為預覽計畫（Preview plan），規劃結果顯示於狀態詳細資料；預覽會清除前次作業留在畫面上的取樣。</li>
+<li>模擬使用非自訂觸發模式時：最大取樣數（Max samples）留白時持續執行直到停止（Stop）；輸入筆數則在取得該筆數後自然結束。不會套用隱藏的取樣上限。自訂模式會隱藏最大取樣數，讀值筆數由觸發次數 × 取樣數決定。</li>
+<li><code>Dry-run</code>：必須在規劃型號（Planning model）選擇型號。開始（Start）按鈕會改為預覽計畫（Preview plan），規劃結果顯示於狀態詳細資料；預覽會清除前次作業留在畫面上的取樣。</li>
 </ul>
-<p>執行模式僅存在於目前頁面；開始或預覽處理中，以及執行期間，皆不可切換。重新載入頁面會回到實機模式。模擬與無硬體預覽適合無硬體檢查，但不能作為實機驗證證據。</p>
+<p>執行模式僅存在於目前頁面；開始、預覽或 Error Queue 處理中，以及執行期間，皆不可切換。重新載入頁面會回到實機模式。模擬與 <code>Dry-run</code> 適合無硬體檢查，但不能作為實機驗證證據。</p>
 <h2 id="首次執行">首次執行</h2>
 <p>進行基本的立即量測（immediate measurement），請採用以下流程：</p>
 <p>進行實機執行前，請確認沒有其他 Meters CLI、WebUI、logger、測試程序或外部 VISA 應用程式正在控制同一台實體儀器。同時控制可能干擾 SCPI 回應或儀器狀態。Meters Tool 不會以自動鎖定強制此前提。</p>
@@ -217,18 +221,18 @@ Port，等待 WebUI ready 後，再以實際成功 bind 的 Port 開啟瀏覽器
 <li>當需要結束作業時，點擊停止（Stop）。</li>
 <li>啟用 CSV 的作業停止後，點擊開啟 CSV（Open CSV）以開啟已完成的 CSV 檔案。</li>
 </ol>
-<p>一次只能執行一個作業。啟動新作業將會清除畫面上前次作業的最近樣本。</p>
+<p>一次只能執行一個作業。啟動新作業將會清除畫面上前次作業的最近取樣。</p>
 <p><a id="讀取-scpi-error-queue" name="讀取-scpi-error-queue"></a></p>
-<h2 id="讀取-scpi-錯誤佇列scpi-error-queue">讀取 SCPI 錯誤佇列（SCPI Error Queue）</h2>
+<h2 id="scpi-error-queue"><code>SCPI Error Queue</code></h2>
 <ol>
 <li>實機查詢時，請先選取或輸入 VISA 資源（VISA resource）。</li>
 <li>開啟裝置選項（Device options），依需求選擇 VISA 後端（VISA Backend）、執行模式（Execution mode）及型號。</li>
-<li>在 SCPI 錯誤佇列（SCPI Error Queue）區域設定最大讀取次數（Max reads，預設 20）。</li>
+<li>在 <code>SCPI Error Queue</code> 區域設定最大讀取次數（Max reads，預設 20）。</li>
 <li>點擊讀取 Error Queue（Read Error Queue）。</li>
 <li>在狀態（Status）檢查摘要，點擊顯示詳細資料（Show Details）查看錯誤碼、訊息與完整結果。</li>
 </ol>
 <p><strong>注意：</strong> 每次查詢會移除一筆佇列中的錯誤。讀到第一筆 No error 回覆或達到上限即停止；若最後一筆仍為錯誤，佇列可能還有其他錯誤。</p>
-<p>請在兩次量測之間執行診斷。使用模擬（Simulate）或無硬體預覽（Dry-run）時，選擇支援型號即可在不連接儀器的情況下讀取模擬佇列或預覽查詢。</p>
+<p>請在兩次量測之間執行診斷。使用模擬（Simulate）或<code>Dry-run</code>時，選擇支援型號即可在不連接儀器的情況下讀取模擬佇列或預覽查詢。</p>
 <h2 id="選擇觸發模式">選擇觸發模式</h2>
 <p>選擇觸發模式（Trigger mode）時，先判斷<strong>由什麼事件開始擷取</strong>，再決定需要一般讀值或自訂緩衝區擷取。</p>
 <table>
@@ -253,7 +257,7 @@ Port，等待 WebUI ready 後，再以實際成功 bind 的 Port 開啟瀏覽器
 <tr>
 <td>外部（External）</td>
 <td>由治具、DUT、PLC 或其他硬體訊號同步量測。</td>
-<td>實機等待實體觸發邊緣；模擬使用自動虛擬觸發。</td>
+<td>每次外部觸發取得一般讀值（見下方外部觸發專節）。</td>
 </tr>
 <tr>
 <td>立即自訂（Immediate custom）</td>
@@ -267,8 +271,8 @@ Port，等待 WebUI ready 後，再以實際成功 bind 的 Port 開啟瀏覽器
 </tr>
 <tr>
 <td>外部自訂（External custom）</td>
-<td>每個實體觸發事件執行一組自訂擷取。</td>
-<td>實機使用實體邊緣；模擬使用自動虛擬觸發。</td>
+<td>每個外部觸發事件執行一組自訂擷取。</td>
+<td>每次外部觸發執行一組自訂緩衝區擷取（見下方外部觸發專節）。</td>
 </tr>
 </tbody>
 </table>
@@ -307,14 +311,14 @@ SW 佇列上限（SW queue max）則限制排隊等待處理的觸發工作。�
 <p><strong>勾選允許緩衝區風險（Allow buffer risk），表示明確接受可能不可恢復的資料遺失，不代表保證資料完整。</strong>
 即使總筆數超過讀值記憶體，只要及時排空，仍可能取得所有讀值。
 若擷取填入記憶體的速度超過排空速度，則可能遺失讀值。</p>
-<h4 id="有限與無限採集">有限與無限採集</h4>
-<p>無限觸發次數（Infinite trigger count）會讓自訂採集持續執行，直到要求停止或發生錯誤，
-必須勾選允許緩衝區風險（Allow buffer risk），並自動啟用溢位監測。有限自訂採集不強制啟用監測；
+<h4 id="有限與無限擷取">有限與無限擷取</h4>
+<p>無限觸發次數（Infinite trigger count）會讓自訂擷取持續執行，直到要求停止或發生錯誤，
+必須勾選允許緩衝區風險（Allow buffer risk），並自動啟用溢位監測。有限自訂擷取不強制啟用監測；
 監測緩衝區溢位（Monitor overflow）可觀察溢位，溢位時停止（Stop on overflow）則啟用監測並在偵測到溢位時停止。
 監測不能恢復遺失的讀值。狀態面板會在執行中及停止後顯示
 監測、溢位、最後排空與資料完整性狀態。使用 CSV 前請先檢查這些欄位。</p>
-<h4 id="等待不足樣本時">等待不足樣本時</h4>
-<p><strong>如果溢位造成讀值遺失，有限自訂作業可能在所有預定觸發完成後，仍持續等待不足的樣本。</strong>
+<h4 id="等待不足取樣時">等待不足取樣時</h4>
+<p><strong>如果溢位造成讀值遺失，有限自訂作業可能在所有預定觸發完成後，仍持續等待不足的取樣。</strong>
 Worker 可能仍能正常回應並接受既有停止（Stop）按鈕的操作；持續等待不一定代表程式當機。
 若取樣（Sample）計數停在預期筆數以下，請使用停止（Stop）並檢查顯示詳細資料（Show Details）中的狀態詳細資料。</p>
 <h4 id="使用資料前的檢查">使用資料前的檢查</h4>
@@ -322,7 +326,7 @@ Worker 可能仍能正常回應並接受既有停止（Stop）按鈕的操作；
 未監測的作業提前停止後，即使 Worker 摘要成功（<code>summary.ok=true</code>）且程序結束碼為 <code>0</code>，
 擷取仍可能不完整。使用資料前，請在顯示詳細資料（Show Details）中的狀態詳細資料比較 <code>captured</code> 與 <code>expected_readings</code>，
 並核對 <code>stop_reason</code>、<code>data_integrity</code>、<code>overflow_detected</code> 與 <code>final_drain_complete</code>。
-緩衝區風險警告會出現在既有顯示詳細資料（Show Details）中的狀態詳細資料；無硬體預覽（Dry-run）則會在預覽計畫的 <code>notes</code> 顯示。</p>
+緩衝區風險警告會出現在既有顯示詳細資料（Show Details）中的狀態詳細資料；<code>Dry-run</code>則會在預覽計畫的 <code>notes</code> 顯示。</p>
 <p>這些注意事項適用於模擬（Simulate）與實機（Real）。Simulator 的行為不能證明實體儀器也會出現相同的等待情況。</p>
 <h4 id="外部觸發實機與模擬">外部觸發：實機與模擬</h4>
 <p>在實機（Real）模式中，只有在實體觸發訊號已連接且儀器設定完成時，才使用外部觸發或外部自訂（External custom）。
@@ -390,7 +394,7 @@ HW 斜率（HW slope）選擇實體觸發邊緣，HW 延遲 s（HW delay s）設
 </tbody>
 </table>
 <p>在齒輪裝置選項（Device options）選擇後端，套用於 WebUI 與 Desktop 的掃描、資源驗證及開始作業。System VISA 不會靜默退回 <code>@py</code>。USB/<code>@py</code>、34460A TCPIP 與其他後端不受支援。</p>
-<p>切換後端會清除先前掃描結果及資源位址；請重新掃描或輸入已知資源。開始／預覽處理中及量測執行中會鎖定後端選擇。</p>
+<p>切換後端會清除先前掃描結果及資源位址；請重新掃描或輸入已知資源。開始／預覽／Error Queue 處理中及量測執行中會鎖定後端選擇。</p>
 <p>支援裝置（Supported devices）面板有獨立後端篩選器。開啟時預設查看目前通訊後端；切換篩選器只改變型號／連線方式清單，不修改作業設定。</p>
 <h4 id="選擇預期型號">選擇預期型號</h4>
 <table>
@@ -423,12 +427,20 @@ HW 斜率（HW slope）選擇實體觸發邊緣，HW 延遲 s（HW delay s）設
 </thead>
 <tbody>
 <tr>
-<td>CSV 輸出（CSV output）、CSV 路徑（CSV path）</td>
-<td>預設為勾選。啟用時，CSV 路徑是讀值寫入的位置。請使用選取（Select）選擇資料夾並讓 WebUI 產生帶有時間戳記的檔案名稱，或在點擊開始（Start）前手動輸入特定的檔案路徑。</td>
+<td>逾時 ms（Timeout ms）</td>
+<td>儀器指令與讀取的 VISA I/O 逾時。留白使用預設 <code>5000</code>，接受範圍 <code>100</code> 到 <code>600000</code>。這不是觸發等待（觸發逾時 ms（Trigger timeout ms）），也不是量測選項中頻率專用的逾時（Timeout）。</td>
+</tr>
+<tr>
+<td>觸發逾時 ms（Trigger timeout ms）</td>
+<td>觸發工作流程進入保護性逾時／重新待命路徑前的等待時間。留白使用預設 <code>10000</code>；只在需要等待的觸發模式顯示。</td>
 </tr>
 <tr>
 <td>最大取樣數（Max samples）</td>
-<td>此欄位用來控制作業可以持續多久。在檢查接線、量測類型與觸發行為時，請為新設定指定取樣數上限（bounded）。</td>
+<td>僅非自訂觸發模式：留白持續執行直到停止，或輸入筆數在取得該筆數後結束。在檢查接線、量測類型與觸發行為時，請為新設定指定取樣數上限。自訂模式改由觸發次數 × 取樣數決定。</td>
+</tr>
+<tr>
+<td>CSV 輸出（CSV output）、CSV 路徑（CSV path）</td>
+<td>預設勾選；格式、時間欄位、路徑選取與開啟檔案見 <a href="#csv-輸出">CSV 輸出</a>。</td>
 </tr>
 </tbody>
 </table>
@@ -486,11 +498,11 @@ HW 斜率（HW slope）選擇實體觸發邊緣，HW 延遲 s（HW delay s）設
 </tr>
 <tr>
 <td>自動歸零（Auto zero）</td>
-<td>控制直流與電阻量測的偏移處理。它可以提高精確度，但可能會減慢讀取速度。除非量測程序要求更改，否則請保持在正常的設定值。</td>
+<td>支援量測的偏移處理：開啟（On）、關閉（Off）或單次（Once）（見下方說明）。</td>
 </tr>
 <tr>
 <td>AC 濾波器（AC filter）</td>
-<td>適用於交流電壓、交流電流、頻率與週期。對於交流電壓與交流電流，保留目前設定（Keep current setting）不會改變儀器目前的濾波器設定；頻率與週期預設選取 <code>20 Hz</code>，摘要中可能會顯示為 <code>&gt;20 Hz</code>。</td>
+<td>適用於交流電壓、交流電流、頻率與週期（見下方說明）。</td>
 </tr>
 <tr>
 <td>閘門時間（Gate time）</td>
@@ -510,18 +522,25 @@ HW 斜率（HW slope）選擇實體觸發邊緣，HW 延遲 s（HW delay s）設
 </tr>
 <tr>
 <td>DCV 輸入阻抗（DCV input Z）</td>
-<td>會出現在直流電壓與直流電壓比。預設（Default）會保留儀器目前設定，<code>10M</code> 選擇 10 MOhm，自動（Auto）則啟用儀器的自動／高輸入阻抗行為。除非量測程序要求其他輸入阻抗，否則保持預設。</td>
+<td>僅直流電壓與直流電壓比（見下方說明）。</td>
 </tr>
 <tr>
 <td>直流電壓比（DC voltage ratio）</td>
-<td>這是特殊的量測模式。只有當測試設定明確要求比值量測時才使用。</td>
+<td>特殊的量測模式，只有測試設定明確要求比值量測時才使用。34460A 僅在 USB / System VISA 開放。</td>
 </tr>
 <tr>
 <td>VM Comp 斜率（VM Comp slope）</td>
-<td>控制後面板 VM Comp 輸出脈衝的斜率。保持不變（Leave unchanged）會保留目前設定；只有測試設定明確使用 VM Comp 輸出時，才選擇正（Pos）或負（Neg）。</td>
+<td>後面板 VM Comp 輸出脈衝的斜率（見下方說明）。</td>
 </tr>
 </tbody>
 </table>
+<p>說明：</p>
+<ul>
+<li>自動歸零（Auto zero）：直流電流、直流電壓與二線式電阻提供開啟（On）、關閉（Off）與單次（Once）；單次只執行一次歸零（偏移）量測，不在每筆讀值前重複歸零。直流電壓比僅提供開啟；交流、頻率、週期與四線式電阻不提供自動歸零。它可以提高精確度，但可能會減慢讀取速度；除非量測程序要求更改，否則保持正常設定值。</li>
+<li>AC 濾波器（AC filter）：交流電壓與交流電流選擇保留目前設定（Keep current setting）時，不改變儀器目前的濾波器設定；頻率與週期預設選取 <code>20 Hz</code>，摘要中可能會顯示為 <code>&gt;20 Hz</code>。</li>
+<li>DCV 輸入阻抗（DCV input Z）：預設（Default）保留儀器目前設定，<code>10M</code> 選擇 10 MOhm，自動（Auto）啟用儀器的自動／高輸入阻抗行為。除非量測程序要求其他輸入阻抗，否則保持預設。</li>
+<li>VM Comp 斜率（VM Comp slope）：保持不變（Leave unchanged）保留目前設定；只有測試設定明確使用 VM Comp 輸出時，才選擇正（Pos）或負（Neg）。</li>
+</ul>
 <h3 id="觸發設定">觸發設定</h3>
 <table>
 <thead>
@@ -568,7 +587,7 @@ HW 斜率（HW slope）選擇實體觸發邊緣，HW 延遲 s（HW delay s）設
 </tr>
 <tr>
 <td>自動絕對值（Auto absolute）</td>
-<td>可見近期樣本的實際最小／最大值</td>
+<td>可見近期取樣的實際最小／最大值</td>
 <td>量測範圍</td>
 </tr>
 <tr>
@@ -600,7 +619,7 @@ HW 斜率（HW slope）選擇實體觸發邊緣，HW 延遲 s（HW delay s）設
 </tr>
 <tr>
 <td>自動絕對值（Auto absolute）</td>
-<td>可見樣本 <code>4.9998 V</code> 至 <code>5.0004 V</code></td>
+<td>可見取樣 <code>4.9998 V</code> 至 <code>5.0004 V</code></td>
 <td>依實際範圍縮放</td>
 </tr>
 <tr>
@@ -635,16 +654,15 @@ HW 斜率（HW slope）選擇實體觸發邊緣，HW 延遲 s（HW delay s）設
 </thead>
 <tbody>
 <tr>
-<td>量測資料（Data，預設）</td>
+<td><code>Data（量測資料）</code>（預設）</td>
 <td><code>timestamp_utc_plus_8,value,unit</code></td>
 </tr>
 <tr>
-<td>完整紀錄（Full）</td>
-<td>原有十欄與中繼資料</td>
+<td><code>Full（完整紀錄）</code></td>
+<td>原有十欄：<code>timestamp_utc_plus_8,measurement_type,value,unit,trigger_id,trigger_source,trigger_metadata,measurement_metadata,resource_id,status</code>；需要觸發／量測 metadata、資源或每筆狀態時選用</td>
 </tr>
 </tbody>
 </table>
-<p>繁中介面的格式選項顯示為 <code>Data（量測資料）</code> 與 <code>Full（完整紀錄）</code>。</p>
 <p>時間欄位（Time columns）有兩個獨立選項，預設皆關閉：</p>
 <table>
 <thead>
@@ -683,8 +701,10 @@ Desktop 應用程式視窗。Desktop 會在離開前要求優雅關閉並完成�
 顯示清理尚未完成，請等待清理完成後，再次關閉視窗。</p>
 <h3 id="瀏覽器-webui_1">瀏覽器 WebUI</h3>
 <p>使用停止（Stop）來停止目前的擷取作業。WebUI 會在作業停止後保留畫面上最新的讀值，
-以供您檢視。接著在 Launcher 的 Running／Quit 小視窗中使用結束啟動器（<code>Quit</code>），以停止
-本機 WebUI 伺服器並關閉 Launcher。僅關閉瀏覽器分頁不會停止伺服器。</p>
+以供您檢視。接著在 Launcher 的小視窗中使用 <code>Quit</code>（結束），以停止本機 WebUI
+伺服器並關閉 Launcher。僅關閉瀏覽器分頁不會停止伺服器。若 <code>Quit</code> 顯示
+<code>Shutdown incomplete</code>，表示清理尚未完成、Launcher 會保留視窗：等待清理完成後，
+再按一次 <code>Quit</code>。</p>
 <h2 id="常見問題">常見問題</h2>
 <h3 id="瀏覽器-webui-未開啟">瀏覽器 WebUI 未開啟</h3>
 <p>請手動開啟 Launcher 視窗顯示的執行中 URL。預設起始網址為：</p>
@@ -692,11 +712,10 @@ Desktop 應用程式視窗。Desktop 會在離開前要求優雅關閉並完成�
 </code></pre>
 <p>如果頁面仍然無法載入，請回到啟動器並檢查是否顯示啟動錯誤。</p>
 <h3 id="啟動器顯示連接埠已被佔用">啟動器顯示連接埠已被佔用</h3>
-<p>預設 Launcher 模式會自動嘗試下一個 Port。即使占用者是另一個 Meters Tool
-WebUI，也會採用相同行為，因為不同儀器可能需要不同的 WebUI 執行個體。Windows
-同樣拒絕 bind 的 Port 也會以相同方式略過。固定的 <code>--port</code> 會回報衝突而不遞增。
-若 100 個自動候選全部用完，請在 fallback 視窗輸入其他合法 Port；每次手動重試只
-會嘗試該 Port。</p>
+<p>先確認是出現完整 Port 視窗（自動候選已用完），還是顯示 <code>Start failed</code> 後
+Launcher 視窗關閉（固定 Port 衝突或其他 bind 錯誤）。Port 規則見上方
+<a href="#瀏覽器-webui">瀏覽器 WebUI</a>：在 fallback 視窗輸入其他合法 Port，或換一個
+固定 Port 重新啟動。</p>
 <p><a id="scan-device-找不到任何裝置" name="scan-device-找不到任何裝置"></a></p>
 <h3 id="掃描裝置scan-device找不到任何裝置">掃描裝置（Scan Device）找不到任何裝置</h3>
 <p>若掃描裝置（Scan Device）找不到裝置，請檢查：</p>
@@ -709,7 +728,12 @@ WebUI，也會採用相同行為，因為不同儀器可能需要不同的 WebUI
 <p>您仍然可以手動輸入已知的 VISA 資源。</p>
 <p><a id="scan-device-無法推斷型號" name="scan-device-無法推斷型號"></a></p>
 <h3 id="掃描裝置scan-device無法推斷型號">掃描裝置（Scan Device）無法推斷型號</h3>
-<p>若掃描裝置（Scan Device）無法辨識型號，將預期型號（Expected model）保持在自動偵測（Auto-detect）並點擊開始（Start）；後端會執行新的 IDN preflight。只有當您希望在連接的儀器不回報 34460A 或 34461A 時就使開始失敗，才強制要求型號。</p>
+<p>若掃描顯示這台儀器無法對應已註冊型號，Core 將拒絕不受支援的實機執行。請先確認
+儀器型號、連線與後端都在支援範圍內（見
+<a href="supported-models.zh-TW.html">支援型號</a>）。開始（Start）仍會執行新的 IDN
+preflight，這只在掃描當下 IDN 暫時無法讀取、開始時已恢復時有幫助；若開始時仍
+無法辨識 IDN，執行會被拒絕。改選要求 34460A（Require 34460A）或要求
+34461A（Require 34461A）不能解鎖未辨識或不受支援的儀器。</p>
 <p><a id="start-顯示選取的型號與-idn-不符" name="start-顯示選取的型號與-idn-不符"></a></p>
 <h3 id="開始start時顯示選取的型號與-idn-不符">開始（Start）時顯示選取的型號與 IDN 不符</h3>
 <p>若開始（Start）回報型號不符，從裝置選項（Device options）選擇訊息中命名的型號，或將預期型號（Expected model）設回自動偵測（Auto-detect）。這表示連接的儀器 IDN 明確匹配了與 WebUI 要求不同的支援型號。</p>
@@ -719,21 +743,25 @@ WebUI，也會採用相同行為，因為不同儀器可能需要不同的 WebUI
 <ul>
 <li>實機（Real）：確認已填寫 VISA 資源（VISA resource）。</li>
 <li>模擬（Simulate）：確認已選擇模擬型號（Simulation model）。不需要 VISA 資源。</li>
-<li>無硬體預覽（Dry-run）：確認已選擇規劃型號（Planning model），並使用預覽計畫（Preview plan）按鈕。不需要 VISA 資源。</li>
+<li><code>Dry-run</code>：確認已選擇規劃型號（Planning model），並使用預覽計畫（Preview plan）按鈕。不需要 VISA 資源。</li>
 </ul>
-<p>所有模式皆須確認反白顯示的設定具有有效值。狀態日誌會顯示需要注意的設定。</p>
+<p>另外，將游標停在停用的開始（Start）按鈕上：當目前連線、後端、量測或觸發組合
+不在支援範圍時，按鈕提示（tooltip）會顯示停用原因，狀態日誌可能沒有訊息。請對照
+<a href="supported-models.zh-TW.html">支援型號</a> 檢查支援裝置（Supported devices）與
+VISA 後端（VISA Backend）選擇。其他被封鎖的設定，狀態日誌會顯示需要注意的反白欄位。</p>
 <p><a id="open-csv-按鈕被停用" name="open-csv-按鈕被停用"></a></p>
 <h3 id="開啟-csvopen-csv按鈕被停用">開啟 CSV（Open CSV）按鈕被停用</h3>
 <p>開啟 CSV（Open CSV）將被停用，直到啟用 CSV 的作業停止並產生完整的 CSV 路徑為止。在作業執行期間或取消勾選 CSV 輸出（CSV output）時，它也會保持停用狀態。</p>
 <h3 id="硬體觸發作業似乎在等待">硬體觸發作業似乎在等待</h3>
 <p>在實機（Real）模式中，外部觸發模式會等待實體觸發訊號。如果觸發訊號遺失，作業可能會依照設定的逾時行為繼續等待或重新待命（re-arm）。</p>
 <h2 id="操作人員安全注意事項">操作人員安全注意事項</h2>
+<p>執行前與執行中請逐項確認：</p>
 <ul>
-<li>在量測電流之前，請先確認儀器的輸入接線與電流端子。</li>
-<li>檢查新的設定時，請先使用立即模式（immediate mode）。</li>
-<li>除非需要固定量程，否則請保持啟用自動量程（Auto range）。</li>
-<li>在實機（Real）模式中，請將外部觸發的接線與極性視為量測設定的一部分。</li>
-<li>在可行的情況下，請在斷開儀器連接前先停止測量作業。</li>
+<li>[ ] 沒有其他 CLI、WebUI、logger、測試程序或 VISA 應用程式正在控制同一台儀器。</li>
+<li>[ ] 輸入接線與電流端子與所選量測相符。</li>
+<li>[ ] 新設定先用立即（Immediate）模式並保持自動量程（Auto range）啟用，除非需要固定量程。</li>
+<li>[ ] 實機（Real）模式中，外部觸發接線與極性是量測設定的一部分。</li>
+<li>[ ] 可行時，先停止作業再斷開儀器連接。</li>
 </ul>
     </main>
 

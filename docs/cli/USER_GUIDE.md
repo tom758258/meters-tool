@@ -89,7 +89,7 @@ real instrument and connection scope have been validated.
 Use this flow when checking a new computer, VISA runtime, connection, or
 instrument setup.
 
-Before a real live run, ensure no other Meters CLI, WebUI, logger, test
+Before a real live run, ensure no other Meters CLI, WebUI, worker, test
 process, or external VISA application is controlling the same physical
 instrument. Concurrent control can interfere with SCPI responses or instrument
 state. Meters Tool does not enforce this with an automatic lock.
@@ -168,7 +168,7 @@ Use an explicit VISA resource on a supported connection. Stop any measurement
 on the instrument and make sure you have exclusive control before querying.
 
 ```powershell
-meters-tool read-errors --resource "<VISA_RESOURCE>" --max-reads 20
+.\meters-tool.exe read-errors --resource "<VISA_RESOURCE>" --max-reads 20
 ```
 
 Each `SYST:ERR?` query removes one queued error. The command stops at the
@@ -177,8 +177,9 @@ limit is reached with an error reply, the queue may still contain errors.
 Use `--json` for one structured result and `--visa-library @py` when your
 connection uses PyVISA-py.
 
-Use `meters-tool read-errors --simulate --model 34461A` to read a simulated
-queue or `meters-tool read-errors --dry-run --model 34461A` to preview the
+Use `.\meters-tool.exe read-errors --simulate --model 34461A` to read a
+simulated queue or `.\meters-tool.exe read-errors --dry-run --model 34461A`
+to preview the
 queries without connecting to an instrument.
 
 ## Choosing A Measurement
@@ -317,39 +318,92 @@ failed measurement.
 
 ### Connection and Output
 
-| Parameter | Description |
-| --- | --- |
-| `--resource` | The VISA address of the instrument. Use a value returned by `list-resources --live-only` or a known operator-provided resource. In PowerShell examples, set `$env:METER_RESOURCE` once and pass `--resource "$env:METER_RESOURCE"` so copied commands continue to use the selected instrument. |
-| `--visa-library` | Selects the VISA backend. Omit it to use System VISA, or pass `"@py"` for supported 34461A TCPIP sessions. Selecting a backend does not unlock unsupported models, transports, measurements, or other Product support. |
-| `list-resources --verify`, `--live-only` | Opens discovered VISA resources and queries `*IDN?`. `list-resources --live-only` implies verification and hides stale entries. ASRL/RS-232 verification uses a short bounded timeout so a stale serial entry does not block later USB or TCPIP resources. The serial termination options `--serial-read-termination` and `--serial-write-termination` are CLI discovery compatibility settings for ASRL verification only; they are not acquisition settings. |
-| `--csv`, `--no-csv` | The output file path. An explicitly empty or whitespace-only path is rejected with exit code `2` before connecting or creating files, including dry-run. Without `--streaming`, if omitted, the CLI creates a timestamped CSV path. Use an explicit path when you need predictable file locations for review or automation. Use `--no-csv` to disable CSV output for a run; it cannot be combined with `--csv`. The default CSV format is `data`; choose `--csv-format full` for the original ten columns, and optionally add `--csv-time-columns elapsed,delta`. |
-| `--max-samples` | Bounds simple runs. Use it during smoke tests and validation so the command stops by itself. |
+| Parameter | Default / recommendation | Description |
+| --- | --- | --- |
+| `--resource` | Required for a run | The VISA address of the instrument. |
+| `--visa-library` | System VISA | Selects the VISA backend; pass `"@py"` for supported 34461A TCPIP sessions. |
+| `--csv`, `--no-csv` | Timestamped CSV under `data` (outside Streaming) | Output file path, or disable CSV output for the run. |
+| `--max-samples` | Unset (no bound) | Bounds simple runs; use it for smoke tests and validation. |
+
+Notes:
+
+- Use a `--resource` value returned by `list-resources --live-only` or a known
+  operator-provided resource. In PowerShell examples, set
+  `$env:METER_RESOURCE` once and pass `--resource "$env:METER_RESOURCE"` so
+  copied commands continue to use the selected instrument.
+- Selecting a backend does not unlock unsupported models, transports,
+  measurements, or other Product support.
+- An explicitly empty or whitespace-only `--csv` path is rejected with exit
+  code `2` before connecting or creating files, including dry-run. Use an
+  explicit path when you need predictable file locations. `--csv` and
+  `--no-csv` cannot be combined. The default CSV format is `data`; choose
+  `--csv-format full` for the original ten columns, and optionally add
+  `--csv-time-columns elapsed,delta`.
+
+### Resource Discovery
+
+`list-resources` is a separate discovery command, not a run setting:
+
+| Parameter | Default / recommendation | Description |
+| --- | --- | --- |
+| `list-resources --verify`, `--live-only` | Plain listing | Opens discovered VISA resources and queries `*IDN?`; `--live-only` implies verification and hides stale entries. |
+
+ASRL/RS-232 verification uses a short bounded timeout so a stale serial entry
+does not block later USB or TCPIP resources. The serial termination options
+`--serial-read-termination` and `--serial-write-termination` are CLI discovery
+compatibility settings for ASRL verification only; they are not acquisition
+settings.
 
 ### Measurement Settings
 
-| Parameter | Description |
-| --- | --- |
-| `--auto-range` | Lets the instrument choose the range. Keep Auto Range enabled unless the measurement setup requires a fixed range. |
-| `--range` | Selects a manual range when Auto Range is disabled. Choose a range that safely covers the expected signal. |
-| `--nplc` | Controls integration time for DC and resistance measurements. Higher values are slower and can be more stable. AC, Frequency, and Period modes accept only the neutral default because they do not write NPLC SCPI. |
-| `--auto-zero` | Controls offset handling for DC and resistance measurements. It can improve accuracy but may slow readings. AC, Frequency, and Period modes do not write Auto Zero SCPI. |
-| `--ac-bandwidth-hz` | Applies to AC voltage, AC current, Frequency, and Period. Frequency and Period default to `20` Hz. |
-| `--gate-time-s` | Applies only to Frequency and Period. Choose `0.01`, `0.1`, or `1` second; the default is `0.1` second. |
-| `--freq-period-timeout` | Applies only to Frequency. Keep the default `auto` unless the measurement procedure requires the `1s` behavior. Period does not send a timeout command; specifying this option with Period is rejected. |
-| `--current-terminal` | Applies to current measurements. Match it to the physical current terminal used on the instrument. |
-| `--dcv-input-impedance` | Applies to DC voltage and DC voltage ratio. `default` leaves the current instrument setting unchanged, `10m` selects 10 MOhm, and `auto` enables the instrument automatic/high-impedance behavior. Keep `default` unless the measurement procedure requires another input impedance. |
-| `--vm-comp-slope` | Controls the rear-panel VM Comp output pulse slope. Omit it to leave VM Comp unchanged; use `pos` or `neg` only when the test setup explicitly uses that output. |
+| Parameter | Default / recommendation | Description |
+| --- | --- | --- |
+| `--auto-range` | `on` | Lets the instrument choose the range; keep enabled unless the setup requires a fixed range. |
+| `--range` | Unset | Manual range when Auto Range is disabled; choose a range that safely covers the expected signal. |
+| `--nplc` | `1.0` | Integration time for DC and resistance measurements; higher values are slower and can be more stable. |
+| `--auto-zero` | `on` | Offset handling for supported DC and resistance measurements; can improve accuracy but may slow readings. |
+| `--ac-bandwidth-hz` | AC: unchanged; Frequency/Period: `20` Hz | Applies to AC voltage, AC current, Frequency, and Period. |
+| `--gate-time-s` | `0.1` second | Frequency and Period only; choose `0.01`, `0.1`, or `1` second. |
+| `--freq-period-timeout` | `auto` | Frequency only; keep `auto` unless the procedure requires the `1s` behavior. |
+| `--current-terminal` | Unset | Current input terminal; match it to the physical terminal used on the instrument. |
+| `--dcv-input-impedance` | `default` | DC voltage and DC voltage ratio only. |
+| `--vm-comp-slope` | Unset (unchanged) | Rear-panel VM Comp output pulse slope; use `pos` or `neg` only when the setup uses that output. |
+
+Measurement notes:
+
+- AC, Frequency, and Period modes accept only the neutral `--nplc` default
+  because they do not write NPLC SCPI.
+- Auto Zero exceptions: DCV ratio accepts only the default/on behavior;
+  4-wire resistance, AC, Frequency, and Period modes do not write Auto Zero
+  SCPI; `--auto-zero once` is valid only with DC current, DC voltage, and
+  2-wire resistance.
+- Period does not send a timeout command; specifying
+  `--freq-period-timeout` with Period is rejected.
+- Current terminal pairing: the 34460A rejects `--current-terminal`
+  selection. On the 34461A, the 10 A range requires `--current-terminal 10`,
+  and `--current-terminal 10` is valid only with the 10 A range.
+- `--dcv-input-impedance default` leaves the current instrument setting
+  unchanged, `10m` selects 10 MOhm, and `auto` enables the instrument
+  automatic/high-impedance behavior. Keep `default` unless the measurement
+  procedure requires another input impedance.
 
 ### Trigger Settings
 
-| Parameter | Description |
-| --- | --- |
-| `--hw-trigger-delay-s`, `--hw-trigger-slope` | For external trigger modes, `--hw-trigger-delay-s` sets the delay after the trigger and `--hw-trigger-slope` selects the physical trigger edge. Match both to the connected trigger source. |
-| `--sw-min-interval-ms`, `--sw-queue-max` | For manual software-triggered runs, `--sw-min-interval-ms` can limit how quickly software triggers are accepted and `--sw-queue-max` limits queued trigger work. Leave them at their defaults unless the trigger producer or test procedure needs explicit throttling or queue control. A software trigger can also carry metadata; metadata is recorded with the trigger/sample output and is useful for labels such as DUT, batch, or step identifiers. |
-| `--trigger-timeout-ms` | Controls how long trigger workflows wait before the protective timeout path is used. Increase it only when the measurement setup intentionally waits longer. |
+| Parameter | Default / recommendation | Description |
+| --- | --- | --- |
+| `--hw-trigger-delay-s`, `--hw-trigger-slope` | `0` s, `neg` | External trigger delay and physical trigger edge; match both to the connected trigger source. |
+| `--sw-min-interval-ms`, `--sw-queue-max` | `0`, `0` (defaults) | Software-trigger throttling and queued-trigger limit for manual software-triggered runs. |
+| `--trigger-timeout-ms` | `10000` | How long trigger workflows wait before the protective timeout path is used. |
+
+Leave the software-trigger limits at their defaults unless the trigger
+producer or test procedure needs explicit throttling or queue control. A
+software trigger can also carry metadata; metadata is recorded with the
+trigger/sample output and is useful for labels such as DUT, batch, or step
+identifiers. Increase `--trigger-timeout-ms` only when the measurement setup
+intentionally waits longer.
 
 For command options and CLI-level accepted values, ranges, and defaults, run
-`meters-tool <command> --help` (for example,
+`.\meters-tool.exe <command> --help` (for example,
 `.\meters-tool.exe start-trigger-record --help`).
 Model-specific support and limits remain subject to Core validation and the
 Supported Models scope described above.
@@ -366,7 +420,7 @@ Streaming does not write CSV unless you explicitly pass `--csv PATH`.
 `--streaming --no-csv` is also accepted; CSV format options alone do not enable
 saving. The Orchestrator can display or save the received Sample Events.
 
-For infinite simulation, use the existing `meters-tool stop --port PORT --json`
+For infinite simulation, use the existing `.\meters-tool.exe stop --port PORT --json`
 command (with the port reported by Ready), or Ctrl+C for an interactive run.
 Simple Immediate simulation keeps its acquisition pace; consume stdout
 continuously and avoid retaining an unlimited list of samples. External Custom
@@ -414,7 +468,7 @@ For bounded validation runs, prefer `--max-samples` so the run stops by itself.
 
 For a running worker, use one of these stop paths:
 
-- press `q` in the logger terminal;
+- press `q` in the recording terminal;
 - press `Ctrl+C` or `Ctrl+Break`;
 - run the stop command from another terminal:
 
@@ -427,22 +481,21 @@ expected rows.
 
 ## Common Problems
 
-If `meters-tool.exe` is missing, fully extract the ZIP, open the versioned
-release folder, and confirm that `meters-tool.exe` exists there.
-
-If `list-resources` shows stale resources, use `list-resources --verify` to see
-which resources answer and why others failed. Use `--live-only` when you only
-want resources that answered `*IDN?`. If an ASRL/RS-232 resource reports a
-termination-related stale result, retry discovery with
-`--serial-read-termination` or `--serial-write-termination`; those options only
-affect ASRL verification.
-
-If no live resource is found, check instrument power, USB/LAN/GPIB connection,
-VISA driver visibility, and whether another program is holding the instrument.
-
-If a run is blocked before opening the instrument, read the validation error and
-adjust the option it names. The CLI validates common settings before live I/O.
-
-If a hardware trigger run appears to wait, confirm the physical trigger signal,
-slope, delay, and timeout. Missing trigger edges can make the run wait or re-arm
-according to the configured timeout behavior.
+- **Symptom:** `meters-tool.exe` is missing. **Check:** fully extract the ZIP,
+  open the versioned release folder, and confirm that `meters-tool.exe`
+  exists there.
+- **Symptom:** `list-resources` shows stale resources. **Check:** use
+  `list-resources --verify` to see which resources answer and why others
+  failed, or `--live-only` when you only want resources that answered
+  `*IDN?`. If an ASRL/RS-232 resource reports a termination-related stale
+  result, retry discovery with `--serial-read-termination` or
+  `--serial-write-termination`; those options only affect ASRL verification.
+- **Symptom:** no live resource is found. **Check:** instrument power, USB/LAN
+  connection, VISA driver visibility, and whether another program is holding
+  the instrument.
+- **Symptom:** a run is blocked before opening the instrument. **Check:** read
+  the validation error and adjust the option it names; the CLI validates
+  common settings before live I/O.
+- **Symptom:** a hardware trigger run appears to wait. **Check:** the physical
+  trigger signal, slope, delay, and timeout. Missing trigger edges can make
+  the run wait or re-arm according to the configured timeout behavior.

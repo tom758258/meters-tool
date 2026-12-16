@@ -2,13 +2,18 @@
 
 ## v4.0.0
 
-- **Breaking:** Migrates Worker v2-only to v3-only under Common Contract `3.0`.
+### Breaking
+
+- Migrates Worker v2-only to v3-only under Common Contract `3.0`.
   Existing integrations must upgrade Worker requests and response parsing;
   there is no v2 fallback. Worker schema is `3`; Manifest and independent CLI
   schemas remain `2`.
-- **Breaking:** CSV now defaults to compact timestamp, value, and unit columns.
+- CSV now defaults to compact timestamp, value, and unit columns.
   Use `--csv-format full` or WebUI/Desktop `Full` for the previous metadata
   columns. Adds optional elapsed and sample-interval columns.
+
+### Added
+
 - Adds opt-in run-bound Streaming through `--streaming --json`, with stream
   readiness and termination reporting. Streaming defaults to no CSV unless
   `--csv PATH` is supplied.
@@ -20,15 +25,29 @@
 - Adds PyVISA-py backend selection to WebUI/Desktop for supported 34461A TCPIP
   sessions. System VISA remains the default and does not fall back to PyVISA-py.
 - Adds manual SCPI Error Queue diagnostics in CLI, WebUI, and Desktop.
+
+### Fixed
+
 - Fixes WebUI support gating, completed-run status, CSV folder selection,
   launcher port selection, and Traditional Chinese runtime translations;
   improves live rendering and preserves sample selection during locale changes.
+
+### Release and maintenance
+
 - Updates Desktop application icons (PNG and ICO) for improved transparency
   and visual clarity.
 - Updates release acceptance for Worker v3-only while retaining artifact,
-  SHA-256, clean-tree, and unchanged-HEAD checks. Expands no-hardware coverage
-  and improves bilingual documentation and bundled Help readability and UI terminology.
-- Updates the Desktop Electron runtime from 43.3.0 to 43.9.0 to bug fixes.
+  SHA-256, clean-tree, and unchanged-HEAD checks. The four PowerShell
+  build/acceptance scripts are now thin entry points over shared Python
+  release tooling (`scripts/release_tool.py` and `scripts/release_builders.py`),
+  so ordinary builds and formal acceptance use the same builders. Formal
+  acceptance always runs the complete no-hardware suite once on the unchanged
+  commit, builds once, and hands off only that run's original verified
+  artifacts; a Draft Release remains explicitly requested and main-only, with
+  the artifacts and acceptance report re-verified before creation.
+- Expands no-hardware coverage and improves bilingual documentation and
+  bundled Help readability and UI terminology.
+- Updates the Desktop Electron runtime from 43.3.0 to 43.9.0 for bug fixes.
 
 ## v3.1.2
 

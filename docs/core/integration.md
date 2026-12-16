@@ -60,9 +60,14 @@ from meters_tool_core import (
 ```
 
 These names are the public package-root boundary covered by
-`tests/test_core_public_api.py`. Implementation submodules remain importable for
-internal maintenance and tests, but adapters should not depend on private
-helpers or test hooks.
+`tests/core/test_core_public_api.py`. Implementation submodules remain
+importable for internal maintenance and tests, and adapters should not depend
+on private helpers or test hooks. One documented adapter-facing entry point
+outside the package root is
+`meters_tool_core.start_resolution.resolve_start_profile`, which the CLI and
+WebUI adapters import directly to resolve the start profile once; it is not a
+package-root export. (Adapters also import other Core submodules internally;
+those imports are implementation details, not public API.)
 
 Do not treat these internal names as public root API:
 `SoftwareTriggerControlPlane`, `StartRunnerDependencies`, `StartRunControls`,
@@ -85,23 +90,29 @@ Before constructing `StartRequest`, adapters should:
 - Normalize adapter-only aliases.
 - Map output enablement to the positive `csv_enabled` field. It defaults to
   `True`; when it is `False`, Core ignores any residual `csv` value and
-  skips CSV timing/output options.
-- `csv_format` defaults to `data` (timestamp, value, unit), while `full`
-  preserves the former 10-column CSV schema. `csv_time_columns` optionally
-  contains `elapsed` and/or `delta`, appending `elapsed_s` and `delta_t_s`
-  in that order. Relative times use the CSV Writer's monotonic clock; the first
-  elapsed time is `0.000`, the first interval is blank, and the units are
-  seconds to three decimals. Buffered rows from one PC fetch reuse their
-  batch's writer-arrival time, identified by the existing buffer index and
-  batch size (not by equality of wall-clock timestamps). Missing or invalid
-  batch metadata falls back to a separate monotonic reading per sample.
-  These are PC receipt times, not ADC timestamps.
+  skips CSV timing/output options. CSV format and time-column choices follow
+  the rules under "CSV output fields" below.
 - Map adapter-owned display labels to Core-owned request values such as
   `auto_zero`, `ac_bandwidth_hz`, `gate_time_s`, `freq_period_timeout`, and
   `current_terminal`.
 - Keep display labels, localized strings, terminal output options, HTTP/SSE
   payloads, wrapper compatibility fields, and other adapter schema outside
   Core.
+
+### CSV output fields
+
+`csv_format` defaults to `data` (timestamp, value, unit), while `full`
+preserves the former 10-column CSV schema. `csv_time_columns` optionally
+contains `elapsed` and/or `delta`, appending `elapsed_s` and `delta_t_s`
+in that order.
+
+Relative times use the CSV Writer's monotonic clock; the first elapsed time
+is `0.000`, the first interval is blank, and the units are seconds to three
+decimals. Buffered rows from one PC fetch reuse their batch's writer-arrival
+time, identified by the existing buffer index and batch size (not by equality
+of wall-clock timestamps). Missing or invalid batch metadata falls back to a
+separate monotonic reading per sample. These are PC receipt times, not ADC
+timestamps.
 
 `argparse.Namespace` is CLI-only and should not cross into Core validation,
 dry-run planning, or runtime orchestration.
@@ -198,6 +209,8 @@ validate_start_workflow_support(request, trigger_mode, profile)
 warnings = generate_buffer_overflow_warnings(request, trigger_mode, profile)
 ```
 
+### Model meaning
+
 The model field has mode-specific meaning:
 
 - Dry-run and simulate: `StartRequest.instrument_model` is a no-hardware
@@ -210,6 +223,8 @@ The model field has mode-specific meaning:
 - Safety boundary: Core support policy and the `run_start_session()` runner
   final gate use the resolved profile and remain the final gate for CLI,
   WebUI backend, and direct Core/API submissions.
+
+### Profile resolution
 
 CLI/WebUI adapters should resolve the start profile once and reuse it for
 validation, warnings, planning, and runtime. For live starts, omitted
@@ -229,6 +244,8 @@ accepted only when the simulator resource encodes a single supported model
 token, such as `SIM::34460A` or `SIM::34461A`:
 
 ```python
+from meters_tool_core.start_resolution import resolve_start_profile
+
 request, profile = resolve_start_profile(request)
 ```
 
@@ -244,6 +261,8 @@ selection, 10 A current range requests, and custom trigger plans with more than
 surface capabilities for user convenience, but direct adapter calls must still
 delegate unsupported combinations to Core validation instead of trusting UI or
 CLI affordances.
+
+### Custom acquisition outcomes
 
 For Custom acquisition, set `sample_count` and either a finite `trigger_count`
 or `trigger_count_infinite=True`. Infinity also requires
@@ -275,6 +294,8 @@ cannot establish `data_integrity="no_loss_detected"`. Release-to-local, close,
 cleanup release, and control-server shutdown remain outside this budget and
 keep their existing order.
 
+### Support gate
+
 `validate_start_workflow_support()` is the Core-owned live support policy gate
 for `start-trigger-record`. Call it after profile-specific request validation
 and before dry-run planning or `run_start_session(...)`. In live mode it uses
@@ -289,7 +310,7 @@ Live policy evaluation checks the exact transport/backend connection scope,
 the normalized measurement feature, the effective trigger-mode feature, and
 the Custom acquisition feature when infinite count or overflow handling is
 requested. Feature entries belong to one exact connection scope;
-USB/system-VISA support does not open TCPIP/system-VISA or TCPIP/pyvisa-py.
+USB/system-VISA support does not open TCPIP/system-VISA or TCPIP/PyVISA-py.
 Product mode requires `live_validated_full_suite` at every required layer.
 Validation mode additionally permits an explicitly registered
 `transport_pending` connection and explicitly registered `feature_pending`
@@ -299,7 +320,15 @@ features. A missing connection or feature entry, an unknown status, or
 Adapters that need additive capability metadata can use
 `start_workflow_support(profile)` and its `StartWorkflowSupport` values. Each
 exact `StartWorkflowSupportScope` carries connection status plus explicit
-`StartFeatureSupportScope` entries for measurement and trigger mode. Feature
+`StartFeatureSupportScope` entries for measurement, trigger mode, and
+Custom acquisition (`feature_kind` value `custom_acquisition`). A Custom
+acquisition entry is required only when the request asks for infinite count
+or overflow handling (monitor or stop-on-overflow); its feature value is
+`<trigger-mode>:<finite|infinite>:<monitor|stop_on_overflow>`, for example
+`immediate-custom:infinite:monitor`. Product mode requires
+`live_validated_full_suite` for that entry in the same exact scope, in
+addition to the measurement and trigger-mode entries; a finite Custom run
+without overflow handling needs no Custom acquisition entry. Feature
 values use normalized Core names. `start_request_feature_requirements()` and
 `find_feature_support()` provide the matching lookup, while
 `validate_start_workflow_support_metadata()` checks duplicate, missing,
@@ -320,7 +349,9 @@ workflow + detected model + transport + backend + workflow-specific features
 ```
 
 For `start-trigger-record`, the stable workflow-specific feature dimensions are
-measurement and trigger mode. These dimensions can change the complete
+measurement, trigger mode, and — when infinite count or overflow handling is
+requested — the Custom acquisition count/monitoring combination. These
+dimensions can change the complete
 acquisition profile, including measurement setup, trigger setup, timing, buffer
 requirements, acquisition flow, and cleanup behavior.
 

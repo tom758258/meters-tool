@@ -115,8 +115,8 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
 
-port = 8765
 worker = subprocess.Popen(
     [
         sys.executable,
@@ -134,7 +134,7 @@ worker = subprocess.Popen(
         "--status-format",
         "jsonl",
         "--sw-trigger-port",
-        str(port),
+        "0",
         "--csv",
         "samples.csv",
     ],
@@ -143,6 +143,20 @@ worker = subprocess.Popen(
     stderr=subprocess.PIPE,
 )
 
+# Drain stderr continuously so a full pipe cannot deadlock the worker.
+stderr_lines: list[str] = []
+
+
+def drain_stderr() -> None:
+    assert worker.stderr is not None
+    for line in worker.stderr:
+        stderr_lines.append(line)
+
+
+stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
+stderr_thread.start()
+
+port = None
 try:
     assert worker.stdout is not None
     ready = None
@@ -153,6 +167,9 @@ try:
             break
     assert ready is not None
     assert ready["schema_version"] == 3
+    # Port 0 lets the OS choose; take the endpoint from the ready event.
+    port = ready["port"]
+    assert isinstance(port, int) and port > 0
 
     wait_ready = subprocess.run(
         [
@@ -209,32 +226,42 @@ try:
     assert command_response["status"] == "accepted"
     assert command_response["command"] == "software_trigger"
 
+    # Keep reading to EOF: cleanup messages may follow the summary event.
+    summary = None
     for line in worker.stdout:
         event = json.loads(line)
         if event["event"] == "summary":
-            assert event["schema_version"] == 3
-            assert event["ok"] is True
-            assert event["captured"] == 1
-            assert event["errors"] == 0
-            break
+            summary = event
+    assert summary is not None
+    assert summary["schema_version"] == 3
+    assert summary["ok"] is True
+    assert summary["captured"] == 1
+    assert summary["errors"] == 0
     assert worker.wait(timeout=10) == 0
 finally:
     if worker.poll() is None:
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "meters_tool_cli",
-                "stop",
-                "--port",
-                str(port),
-                "--json",
-            ],
-            text=True,
-            capture_output=True,
-            check=False,
-        )
+        if port is not None:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "meters_tool_cli",
+                    "stop",
+                    "--port",
+                    str(port),
+                    "--json",
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
         worker.terminate()
+        try:
+            worker.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            worker.kill()
+            worker.wait(timeout=10)
+    stderr_thread.join(timeout=10)
 ```
 
 ## Orchestrator-Owned Sample Persistence
@@ -342,7 +369,7 @@ acquisition_args = [
     "--trigger-mode", "immediate-custom", "--measurement", "current-dc",
     "--trigger-count-infinite", "--sample-count", "2",
     "--allow-buffer-overflow-risk", "--status-format", "jsonl", "--no-csv",
-    "--sw-trigger-port", "8765",
+    "--sw-trigger-port", "0",  # read the chosen port from the ready event
 ]
 ```
 

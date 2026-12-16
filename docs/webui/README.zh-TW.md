@@ -4,15 +4,19 @@
 
 關於版本發佈說明，請參閱套件變更日誌 (changelog)。關於 Core API 和擁有權規則，請參閱 Core 整合指南。請將本指南專注於長期的公開 WebUI 行為與整合邊界。
 
-[WebUI 本地化合約](localization-contract.md) 定義瀏覽器呈現的本地化。WebUI 使用不依賴套件的語系 runtime、English fallback、English／繁體中文語系目錄、靜態與動態瀏覽器呈現，以及安全的命名插值。右上角永久顯示的地球與文字按鈕可切換 English 與繁體中文。有效的已儲存語系優先於瀏覽器偵測與 English fallback；手動選擇使用 `meters-tool.webui.locale` 儲存鍵。切換會立即更新頁面，不重新載入或呼叫 runtime/API，並從快取狀態重新轉譯，同時保留表單值、作用中的作業、面板、狀態日誌、Live 取樣、圖表設定、資源 metadata 與支援摘要。未知的 Core/backend/status 診斷、原始 status JSON、取樣 metadata 與 schema 保持原始內容。Core、HTTP API 端點與狀態碼、現有回應欄位、表單值、支援政策、儀器執行階段，以及 JSON/JSONL schema 都不變；CSV 則新增 Data/Full 格式與選用時間欄位。繁體中文語系目錄術語與瀏覽器呈現使用共用的欄位標題配置。
+[WebUI 在地化合約](localization-contract.md) 定義瀏覽器呈現的在地化：English／繁體中文語系目錄與 English fallback、切換立即生效不重新載入、原始診斷文字保持不變。細節見下方[瀏覽器語言](#瀏覽器語言)與合約本身；Core、HTTP API、表單值、支援政策與 JSON/JSONL schema 不因語系而改變。
 
 ## 快速導覽
 
+- [執行模式](#執行模式)
+- [Desktop Host](#私有-desktop-host-整合邊界)
+- [語言與說明](#瀏覽器語言)
 - [資源掃描](#資源掃描)
 - [量測模式](#量測模式)
 - [觸發模式](#觸發模式)
 - [即時資料](#即時資料-live-data)
 - [CSV 輸出](#csv-輸出選擇與開啟-csv)
+- [診斷](#診斷)
 - [HTTP API 摘要](#http-api-摘要)
 - [疑難排解](#疑難排解)
 
@@ -26,9 +30,12 @@ WebUI 擁有以下內容的擁有權：
 - 位於 `src/meters_tool_webui/web_ui.py` 的 FastAPI 路由結構。
 - 面向瀏覽器的請求和回應序列化 (serialization)。
 - 從 Core 取樣事件衍生而來的即時資料 (Live data) 顯示狀態。
-- 資源掃描顯示。
+- 資源掃描顯示與支援裝置（Supported devices）面板。
+- `SCPI Error Queue` 診斷呈現。
+- 隨附說明（Help）服務、瀏覽器語言與外觀呈現。
+- 私有 Desktop host 整合（`_desktop_host.py`、`_desktop.py`）。
 - 開啟 CSV 行為。
-- 開始 (Start)、觸發 (Trigger)、停止 (Stop) 和 SSE 狀態串流與輪詢備援的 UI 行為。
+- 開始（Start）、觸發（Trigger）、停止（Stop）和 SSE 狀態串流與輪詢備援的 UI 行為。
 
 Core 擁有以下內容的擁有權：
 
@@ -174,9 +181,13 @@ meters-tool-webui <package-version>
 接近 `65535` 時則於合法 Port 上限停止。
 
 正常啟動期間不會顯示 Port 控制項。瀏覽器開啟後，Launcher 只顯示實際 URL
-與 `Quit`。只有全部自動候選都無法使用時才顯示完整 Port 視窗；候選無法使用是指
-該 Port 已被占用，或系統拒絕 bind 該 Port。此後每次手動 Start／Retry 都只嘗試
-輸入的 Port 一次。
+與 `Quit`。自動搜尋只略過已被占用、或因權限被拒絕 bind 的候選；其他 bind
+錯誤會立即以 `Start failed` 結束啟動，不再嘗試下一個 Port。只有全部自動候選
+都如此被略過時才顯示完整 Port 視窗，其中有 `Use default port 8767` 核取方塊
+（重新勾選會把 Port 重設為 `8767`）、URL、`Start` 與 `Quit`。此後每次手動
+Start／Retry 都只嘗試輸入的 Port 一次，失敗時視窗保留。固定 `--port` 衝突或
+遇到不可重試的 bind 錯誤時，顯示錯誤後 Launcher 隨即結束、視窗關閉；請換一個
+Port 重新啟動。
 
 開啟：
 
@@ -198,15 +209,17 @@ http://127.0.0.1:8767/
 
 主要區域：
 
-- 右上角工具列：語言、主題與 `Help`（說明）控制項。
-- 標頭：`Meters Tool` 和 `Local acquisition console`。
-- `Device / Resource`（裝置 / 資源）列：`VISA resource`（VISA 資源）、`Live resource`（即時資源）、`Scan Device`（掃描裝置）、`Supported devices`（支援裝置）清單，以及 `Device options`（裝置選項）齒輪中的執行模式、型號選擇器與型號支援摘要。此列預設展開，可收合成包含目前執行模式的資源/型號摘要。
-- `Expected model`（預期型號）選擇器預設為 `Auto-detect`（自動偵測），會在 Start 時使用連接中的儀器 IDN。若明確選擇 `Require 34460A`（要求 34460A）或 `Require 34461A`（要求 34461A），仍會讀取 IDN，只有在符合時才啟動。偵測到的 IDN 選擇設定檔仍為實機執行階段設定檔。
-- 型號支援摘要顯示來自 `/api/capabilities` 的驗證狀態、開啟工作流程群組、型號限制以及傳輸/後端範圍狀態。這僅供操作人員檢視；Core 仍會透過支援原則與執行器最終關卡拒絕不支援的直接後端提交。
-- 狀態列 (Status strip)：`State`（狀態）、`Sample`（取樣）、`Errors`（錯誤）、`Overflow`（溢位）及 `Data integrity`（資料完整性）；CSV 狀態欄位保留於狀態資料。
-- 動作按鈕：`Start`（開始）、`Trigger`（觸發）、`Stop`（停止）和 `Open CSV`（開啟 CSV）。
-- 用於裝置/資源設定、`Run Setup`（執行設定）、`Output Settings`（輸出設定）、量測設定、觸發設定、即時資料 (Live data) 與狀態詳細資料的可摺疊設定面板。
-- 即時資料面板包含最新讀值、取樣時間、觸發來源、趨勢圖表、統計資料、最近取樣表格以及所選取樣的 metadata。
+| 區域 | 內容 |
+| --- | --- |
+| 標頭 | `Meters Tool` 與非官方工具（Unofficial Tool，已知版本時附版本號） |
+| 右上角工具列 | 外觀（Appearance）、語言（Language）與說明（Help）控制項 |
+| 裝置 / 資源（Device / Resource） | VISA 資源（VISA resource）、即時資源（Live resource）、掃描裝置（Scan Device）、支援裝置（Supported devices）清單，以及裝置選項（Device options）齒輪中的執行模式、型號選擇器與型號支援摘要。預設展開，可收合成包含目前執行模式的資源/型號摘要 |
+| 狀態列 | 狀態（State）、取樣（Sample）、錯誤（Errors）、溢位（Overflow）及資料完整性（Data integrity）；CSV 狀態欄位保留於狀態資料，不顯示 |
+| 動作按鈕 | 開始（Start）、觸發（Trigger）、停止（Stop）和開啟 CSV（Open CSV） |
+| 可摺疊設定面板 | 共四個：執行設定（Run Setup）、輸出設定（Output Settings）、量測選項（Measurement options）、觸發選項（Trigger options） |
+| 即時資料與狀態 | 固定面板（即時資料有子區塊切換、狀態有顯示詳細資料（Show Details）），包含最新讀值、取樣時間、觸發來源、趨勢圖表、統計資料、最近取樣表格以及所選取樣的 metadata |
+
+預期型號（Expected model）選擇器預設為自動偵測（Auto-detect），會在 Start 時使用連接中的儀器 IDN。若明確選擇要求 34460A（Require 34460A）或要求 34461A（Require 34461A），仍會讀取 IDN，只有在符合時才啟動；偵測到的 IDN 選擇設定檔仍為實機執行階段設定檔。型號支援摘要顯示來自 `/api/capabilities` 的驗證狀態、開啟工作流程群組、型號限制以及傳輸/後端範圍狀態。這僅供操作人員檢視；Core 仍會透過支援原則與執行器最終關卡拒絕不支援的直接後端提交。
 
 `Supported devices`（支援裝置）按鈕會開啟一個精簡的 WebUI 連線清單，僅顯示目前 WebUI 正式支援的連線方式（由 Core 能力 metadata 衍生）。如需操作人員所見之連線清單，請參閱 [WebUI／Desktop 使用者指南](USER_GUIDE.zh-TW.md)；確切的產品支援型號與連線範圍請參閱 [支援型號](../core/supported-models.zh-TW.md)。
 
@@ -227,21 +240,26 @@ English／繁體中文呈現使用以下術語規則。繁體中文的 Measureme
 
 ## 執行模式
 
-`Device options`（裝置選項）提供三種僅限目前頁面的執行模式：
+裝置選項（Device options）提供三種僅限目前頁面的執行模式：
 
-- `Real`（實機）是每次載入頁面的預設值，維持既有的 VISA resource、掃描、IDN preflight、支援原則、擷取、觸發、CSV、Stop 與清理行為。
-- `Simulate`（模擬）必須明確選擇 34460A 或 34461A，並使用 Core 的 deterministic simulator 完整執行 acquisition runtime。它不會掃描、開啟、查詢真實 VISA resource，也不會向其送出指令。模擬 sample 會使用一般 status/event 路徑，因此最新讀值、圖表、統計資料、最近 sample、Stop 與正常 CSV 行為都可使用。
-- `Dry-run` 必須明確選擇 34460A 或 34461A planning model，且只建立 Core execution plan。它不建立 active run、不執行 acquisition 或真實 VISA I/O，也不產生 Live data sample。計畫會顯示於 Status details，包括 SCPI commands、read path、cleanup steps 與 option summary。開始 preview 時會清除上一次 runtime 留在畫面上的 Live data。
+| 模式 | 連線 | 產出 |
+| --- | --- | --- |
+| 實機（Real，每次載入頁面的預設值） | 指定的 VISA 資源、掃描、IDN preflight、支援政策、清理 | 擷取、觸發、CSV、停止（Stop） |
+| 模擬（Simulate） | 必須明確選擇 34460A 或 34461A；使用 Core 的 deterministic simulator；不會掃描、開啟、查詢真實 VISA 資源，也不會向其送出指令 | 完整執行流程：最新讀值、圖表、統計資料、最近取樣、停止與正常 CSV |
+| `Dry-run` | 必須明確選擇 34460A 或 34461A planning model；不建立 active run、不執行擷取或真實 VISA I/O | 顯示於狀態詳細資料的 Core execution plan（SCPI commands、read path、cleanup steps 與 option summary）；開始 preview 時會清除上一次執行留在畫面上的即時資料 |
 
-Execution mode 不會儲存於 local storage、cookie 或其他持久化設定；Start／Preview request pending 或 active run 期間不可切換，重新載入頁面一律回到 `Real`（實機）。Simulation 與 Dry-run 結果都不能作為實機驗證成功的證據。
+執行模式不會儲存於 local storage、cookie 或其他持久化設定；Start／Preview／Error Queue request pending 或 active run 期間不可切換，重新載入頁面一律回到實機（Real）。模擬與 `Dry-run` 結果都不能作為實機驗證成功的證據。
 
 ## 基本工作流程
+
+實機執行前，請先確認沒有其他 Meters CLI、WebUI、logger、測試程序或外部 VISA
+應用程式正在控制同一台儀器；見[安全規則](#安全規則)。
 
 1. 啟動 WebUI 伺服器。
 2. 開啟 `http://127.0.0.1:8767/`。
 3. 手動輸入 VISA 資源或點擊 `Scan Device`（掃描裝置）。
 4. 除非需要強制指定 34460A 或 34461A，否則請在 `Device options`（裝置選項）中將 `Expected model`（預期型號）保持在 `Auto-detect`（自動偵測），然後選擇量測與觸發設定。
-5. 首次接觸實機硬體時，請保持低風險的預設值：啟用 `Auto range`（自動量程）、明確選擇 `Immediate`（立即），並設定較小的 `Max samples`（最大取樣數，`max_samples`）。
+5. 首次接觸實機硬體時，請保持自動量程（Auto range）啟用、明確選擇立即（Immediate；預設觸發模式為軟體（Software）），並在最大取樣數（Max samples，`max_samples`）設定較小的值。
 6. 點擊 `Start`（開始）。
 7. 觀察狀態列與即時資料面板。
 8. 若為手動軟體觸發模式，請在準備就緒時點擊 `Trigger`（觸發）。
@@ -292,18 +310,14 @@ WebUI 與 Desktop 可在裝置選項中選擇 System VISA（預設）或隨程�
 | LAN/TCPIP / PyVISA-py（`@py`） | 未開放 | 開放 |
 | USB / PyVISA-py（`@py`） | 未開放 | 未開放 |
 
-此表僅摘要連線範圍；精確型號、量測、觸發與功能支援以 [支援型號](../core/supported-models.zh-TW.md) 為準。其他組合仍不開放。
+此表僅摘要連線範圍；精確型號、量測、觸發與功能支援以 [支援型號](../core/supported-models.zh-TW.md) 為準。其他組合仍不開放。特別是 34460A 在 USB / System VISA 開放全部九種量測（包含 `voltage-dc-ratio`）與非外部觸發模式；34460A 的其他連線、以及兩型號的 USB / PyVISA-py 都不開放。
 
 ### API 參數與 metadata
 
-| Endpoint | 選用 `visa_library` 位置 |
+| 項目 | 行為 |
 | --- | --- |
-| `GET /api/resources` | Query |
-| `POST /api/runs` | Payload |
-| `POST /api/plan` | Payload |
-
-| Selector | 行為 |
-| --- | --- |
+| `GET /api/resources` | 選用 `visa_library` 放在 query |
+| `POST /api/runs`、`POST /api/plan`、`POST /api/diagnostics/error-queue` | 選用 `visa_library` 放在 payload |
 | 未設定、`null` 或空白 | System VISA |
 | `@py` | PyVISA-py |
 | 其他值 | HTTP 422 |
@@ -318,7 +332,7 @@ WebUI 與 Desktop 可在裝置選項中選擇 System VISA（預設）或隨程�
 - 清除資源位址。
 - 重新計算功能可用性。
 
-開始／預覽處理中及量測執行中會鎖定後端選擇。模擬與 Dry-run 保持無硬體執行及原有規劃型號行為。
+開始／預覽／Error Queue 處理中及量測執行中會鎖定後端選擇。模擬與 Dry-run 保持無硬體執行及原有規劃型號行為。
 
 `Supported devices`（支援裝置）面板的獨立切換控制項只篩選 `Model`（型號）與 `Connections`（連線方式）metadata；開啟時預設顯示目前選定的通訊後端，不會修改執行表單的 `visa_library`。
 
@@ -387,17 +401,7 @@ Expected model 檢查是選用的。Core 會在 Start 時驗證連接儀器的�
 
 選取的 WebUI 型號不得被視為功能解鎖。停用或隱藏的控制項僅為 UX；Core 支援原則與 `run_start_session()` 最終關卡仍是 WebUI 後端提交的安全邊界。後端選擇不會改變 Expected model 的 IDN 防護或 Core 支援政策。`@bt` 及其他 WebUI backend selector 仍不受支援。
 
-目前呈現的量測模式包括：
-
-- `current-dc`
-- `voltage-dc`
-- `voltage-dc-ratio`
-- `current-ac`
-- `voltage-ac`
-- `frequency`
-- `period`
-- `resistance-2w`
-- `resistance-4w`
+目前呈現的量測模式：`current-dc`、`voltage-dc`、`voltage-dc-ratio`、`current-ac`、`voltage-ac`、`frequency`、`period`、`resistance-2w`、`resistance-4w`。
 
 前端絕不可自行發明/虛構量測選項。它應該從 `/api/capabilities` 填入選項、預設值、範圍、NPLC 選項、AC 頻寬/濾波器選項、頻率/週期閘門時間 (gate-time) 選項、頻率逾時 (timeout) 選項、電流端子選項以及量測特有的控制項。
 
@@ -410,7 +414,7 @@ Expected model 檢查是選用的。Core 會在 Start 時驗證連接儀器的�
 - 閘門時間 (Gate Time) 僅出現在頻率和週期，預設值為 `0.1` 秒。逾時 (Timeout) 僅出現在頻率，預設為 `auto`；週期會隱藏它且不送出逾時 payload。
 - 電流端子選擇僅在支援的電流量測中顯示。
 - 在 34460A 設定檔選定時，電流量程排除 10 A 且電流端子選擇會被隱藏，因為基礎 34460A 設定檔沒有 10 A 端子/路徑。自訂模式讀值記憶體限制為 1000 筆。
-- 在 34460A 設定檔選定時，`voltage-dc-ratio` 的可用性取決於已註冊的 Product-open scope（請參閱 [支援型號](../core/supported-models.zh-TW.md)）。Backend／transport 可用性來自 Core 支援 metadata。
+- 在 34460A 設定檔選定時，`voltage-dc-ratio` 僅在 USB / System VISA 對產品開放（請參閱 [支援型號](../core/supported-models.zh-TW.md)），其他連線不開放。Backend／transport 可用性來自 Core 支援 metadata。
 - DCV Input Z (輸入阻抗) 僅在 `voltage-dc` 與 `voltage-dc-ratio` 中顯示。
 - 在 Core 支援的情況下，VM Comp 仍會作為量測選項。
 - 透過 Core 能力 (capabilities)，支援的 DC/電阻量測可使用 Auto Zero Once。
@@ -419,14 +423,7 @@ Expected model 檢查是選用的。Core 會在 Start 時驗證連接儀器的�
 
 觸發選項同樣自 `/api/capabilities` 載入。
 
-目前呈現的觸發模式包括：
-
-- `immediate`
-- `software`
-- `external`
-- `immediate-custom`
-- `software-custom`
-- `external-custom`
+目前呈現的觸發模式：`immediate`、`software`、`external`、`immediate-custom`、`software-custom`、`external-custom`。
 
 確切列表為設定檔專屬。34460A 基礎設定檔隱藏 `external` 與 `external-custom`，因為 LAN/LXI/外接觸發能力為選用且非假設擁有。不支援的 34460A 選項會透過 `/api/capabilities?model=34460A` 予以排除；前端不會維護一個分開的手寫 34460A 選項清單。
 
@@ -440,7 +437,7 @@ UI 行為：
 - `software` 模式可使用選用的軟體計時器。
 - 手動軟體觸發模式顯示 `Trigger`（觸發）按鈕。
 - 自訂觸發模式顯示觸發次數、無限觸發、取樣數、緩衝區排空大小、溢位監測、
-  溢位時停止與緩衝區溢位風險。Start 按鈕會檢查 Core 的確切 Custom 採集支援範圍。
+  溢位時停止與緩衝區溢位風險。Start 按鈕會檢查 Core 的確切 Custom 擷取支援範圍。
 - 外接觸發模式顯示硬體斜率、硬體延遲與觸發逾時。
 - 硬體觸發逾時是保護性的重新準備條件，本身不是擷取錯誤。
 
@@ -452,7 +449,7 @@ WebUI 觸發按鈕將 metadata 發送到後端。空白的觸發 metadata 會送
 
 非空白的 metadata 必須是有效的 JSON，且會合併到該預設物件中。
 
-## 開始、停止與清除
+## 開始、停止與清理
 
 Start 呼叫：
 
@@ -468,14 +465,14 @@ Stop 呼叫：
 POST /api/runs/current/stop
 ```
 
-停止動作會經由 Core 控制面進行路由。WebUI 程式碼絕不可直接關閉 VISA 握把、呼叫擷取引擎內部或重新排列清除順序。
+停止動作會經由 Core 控制面進行路由。WebUI 程式碼絕不可直接關閉 VISA 握把、呼叫擷取引擎內部或重新排列清理順序。
 
-保留的清除順序：
+保留的清理順序：
 
 1. 等待工作器。
 2. 釋放儀器回本機。
 3. 關閉儀器/工作階段資源。
-4. 清除釋放。
+4. 清理釋放。
 5. 停止 HTTP/控制面路徑。
 
 當主控台伺服器收到離開訊號時，會先要求 manager 關閉，再允許 Uvicorn
@@ -507,37 +504,26 @@ GET /api/runs/current
 - `recent_samples`
 - `sample_capacity`
 
-樣本視窗限制為最新的 5000 筆樣本。
+取樣視窗限制為最新的 5000 筆取樣。
 
-樣本欄位包含：
-
-- `sequence`
-- `timestamp_utc_plus_8`
-- `measurement_type`
-- `value`
-- `unit`
-- `trigger_id`
-- `trigger_source`
-- `trigger_metadata`
-- `measurement_metadata`
-- `resource_id`
-- `status`
+取樣欄位：識別與時間（`sequence`、`timestamp_utc_plus_8`、`resource_id`、`status`）、讀值（`measurement_type`、`value`、`unit`）與 metadata（`trigger_id`、`trigger_source`、`trigger_metadata`、`measurement_metadata`）。
 
 即時資料衍生自 `run_start_session()` 發送的 Core `sample` 事件。WebUI 絕不可執行額外的 VISA 讀取或讀取 CSV 檔案來更新即時面板。
 
-已停止的執行保持最新的樣本視窗供操作人員檢閱。啟動新的執行會建立一個新的樣本視窗。
+已停止的執行保持最新的取樣視窗供操作人員檢閱。啟動新的執行會建立一個新的取樣視窗。
 
-瀏覽器端趨勢圖具有三種僅限前端的縮放模式：
+瀏覽器端趨勢圖具有四種僅限前端的縮放模式：
 
-- `Auto deviation`（自動偏差）是預設值，並保留原本的圖表行為。它將執行中的第一個數值樣本保持為基線，並在每次轉譯時重新縮放，使得最大可見偏差對應到中心線往外四個網格步長。
-- `Auto absolute`（自動絕對值）使用最近可見數值樣本的實際最小值和最大值，並帶有微小襯墊，使線條不會貼在圖表邊界上。
-- `Manual span`（手動跨度）將第一個數值取樣保持為中心，並使用操作人員輸入的正數原始單位跨度作為固定的 `baseline +/- span` 範圍。此範圍外的數值會被裁切到圖表邊界，且目前版本不會另外顯示 `clipped indicator`。
+- `Auto deviation`（自動偏差）是預設值，並保留原本的圖表行為。它將執行中的第一個數值取樣保持為基線，並在每次轉譯時重新縮放，使得最大可見偏差對應到中心線往外四個網格步長。
+- `Auto absolute`（自動絕對值）使用最近可見數值取樣的實際最小值和最大值，並帶有微小襯墊，使線條不會貼在圖表邊界上。
+- 手動跨度（Manual span）將第一個數值取樣保持為中心，並使用操作人員輸入的正數原始單位跨度作為固定的 `baseline +/- span` 範圍。此範圍外的數值會被裁切到圖表邊界，且不會另外顯示裁切指示。
+- 量程步進（Range step）將第一個數值取樣保持為基準，使用選取的手動量程作為固定的 `baseline +/- Range` 範圍，超出者裁切至邊界。僅在關閉自動量程（Auto range）且已選取手動量程時可用。
 
-這些模式僅影響圖表顯示，不影響原始樣本值、統計資料、CSV 輸出、API 樣本 payload、儀器設定或 SCPI 指令。圖表縮放控制項不包含在 `POST /api/runs` 中。
+這些模式僅影響圖表顯示，不影響原始取樣值、統計資料、CSV 輸出、API 取樣 payload、儀器設定或 SCPI 指令。圖表縮放控制項不包含在 `POST /api/runs` 中。
 
 ## CSV 輸出、選擇與開啟 CSV
 
-`Output Settings`（輸出設定）位於 `Run Setup`（執行設定）下方，預設展開。`Data`（量測資料）為預設格式，欄位為 `timestamp_utc_plus_8,value,unit`；`Full`（完整紀錄）保留原有十欄及 metadata。`Elapsed time (s)`（經過時間（s））與 `Sample interval Δt (s)`（取樣間隔 Δt（s））可獨立勾選，預設皆關閉，依序附加 `elapsed_s`、`delta_t_s`。相對時間使用 PC Writer 單調時鐘；首筆為 `0.000`／空白，同批 Buffered 資料共用接收時間，並非 ADC 間隔。
+輸出設定（Output Settings）位於執行設定（Run Setup）下方，預設展開。`Data（量測資料）`為預設格式，欄位為 `timestamp_utc_plus_8,value,unit`；`Full（完整紀錄）`保留原有十欄：`timestamp_utc_plus_8,measurement_type,value,unit,trigger_id,trigger_source,trigger_metadata,measurement_metadata,resource_id,status`。`Elapsed time (s)`（經過時間（s））與 `Sample interval Δt (s)`（取樣間隔 Δt（s））可獨立勾選，預設皆關閉，依序附加 `elapsed_s`、`delta_t_s`。相對時間使用 PC Writer 單調時鐘；首筆為 `0.000`／空白，同批 Buffered 資料共用接收時間，並非 ADC 間隔。
 
 ### 輸出請求與預設值
 
@@ -580,7 +566,7 @@ POST /api/csv/select-folder
 - 操作人員仍可手動編輯或清除 CSV 路徑。
 - `Start`（開始）會傳送 `csv_enabled`，且只有啟用 CSV 時才傳送正規化後的路徑。
 
-目前或最新執行的 status 包含 `csv_enabled`。CSV 啟用時 `csv_path` 是 resolved path string；停用時則為 `null`。即時資料、已擷取樣本、status、Stop、summary 與 cleanup 不依賴 CSV 輸出。
+目前或最新執行的 status 包含 `csv_enabled`。CSV 啟用時 `csv_path` 是 resolved path string；停用時則為 `null`。即時資料、已擷取取樣、status、Stop、summary 與 cleanup 不依賴 CSV 輸出。
 
 ### 開啟已完成 CSV
 
@@ -611,6 +597,10 @@ POST /api/runs/current/open-csv
 - 當執行為 inactive 且 `csv_path` 存在時啟用。
 - 將成功與失敗訊息附加到 Status 日誌中。
 
+## 診斷
+
+`POST /api/diagnostics/error-queue` 讀取 SCPI 錯誤佇列。請求欄位為 `resource`、`visa_library`、`instrument_model`、`max_reads`（預設 20）與 `mode`（`real`、`simulate` 或 `dry-run`）。`real` 需要 VISA 資源與對產品開放的連線；`simulate` 依明確選取的支援型號讀取模擬佇列；`dry-run` 不連線，直接回傳規劃結果。回應包含 `mode`、`model`、`max_reads`、`reads`、`termination`（`no_error`、`max_reads`、`dry_run` 或 `failed`）、`queue_cleared` 與 `errors`（每筆含 `code` 與 `message`）。若讀到部分錯誤後失敗，錯誤回應另含 `partial_result`，欄位相同，記錄已讀到的錯誤。每次查詢會移除一筆佇列中的錯誤，因此讀取會消耗佇列。
+
 ## HTTP API 摘要
 
 面向瀏覽器的 API 介面為：
@@ -626,6 +616,9 @@ POST /api/runs/current/open-csv
 - `POST /api/runs/current/stop`：要求透過 Core 控制面停止。
 - `POST /api/runs/current/open-csv`：開啟最新完成的 CSV。
 - `POST /api/csv/select-folder`：開啟本機資料夾選擇器，並為現有的 CSV 輸入欄位傳回帶有時間戳記的 CSV 路徑。
+- `POST /api/diagnostics/error-queue`：讀取 SCPI 錯誤佇列（見[診斷](#診斷)）。
+- `GET /help/` 與 `/help` 靜態掛載：提供隨附的離線說明。
+- `/static` 靜態掛載：提供隨附的前端資產（HTML/CSS/JavaScript）。
 
 請勿重新命名、移除或修改這些端點，否則必須同時更新前端程式碼、測試與文件。
 
@@ -633,40 +626,18 @@ POST /api/runs/current/open-csv
 
 ## 前端 Payload 欄位
 
-WebUI 傳送的重要欄位包括：
+WebUI 傳送的欄位，依用途分組。`null` 值會省略，模式專屬欄位只在該模式送出：
 
-- `resource`
-- `instrument_model`
-- `instrument_model_id`
-- `csv`
-- `timeout_ms`
-- `trigger_timeout_ms`
-- `trigger_mode`
-- `measurement`
-- `nplc`
-- `auto_zero`
-- `auto_range`
-- `measurement_range`
-- `dcv_input_impedance`
-- `vm_comp_slope`
-- `max_samples`
-- `timer_interval_s`
-- `trigger_count`
-- `sample_count`
-- `buffer_drain_size`
-- `allow_buffer_overflow_risk`
-- `hw_trigger_slope`
-- `hw_trigger_delay_s`
-- `sw_min_interval_ms`
-- `sw_queue_max`
-- `ac_bandwidth_hz`
-- `gate_time_s`
-- `freq_period_timeout`
-- `current_terminal`
+| 分組 | 欄位 |
+| --- | --- |
+| 連線／執行 | `resource`、`instrument_model`、`visa_library`、`simulate`（僅模擬模式；`Dry-run` 改將相同形狀的 payload 送至 `/api/plan`，不含 `simulate`） |
+| CSV 輸出 | `csv_enabled`、`csv`、`csv_format`、`csv_time_columns` |
+| 執行／量測 | `timeout_ms`、`trigger_timeout_ms`、`trigger_mode`、`measurement`、`nplc`、`auto_zero`、`auto_range`、`measurement_range`、`dcv_input_impedance`、`vm_comp_slope`、`ac_bandwidth_hz`、`gate_time_s`、`freq_period_timeout`、`current_terminal` |
+| 觸發 | `max_samples`（非自訂模式）、`timer_interval_s`（`software`）、`trigger_count`、`trigger_count_infinite`、`sample_count`、`buffer_drain_size`、`allow_buffer_overflow_risk`、`monitor_overflow`、`stop_on_overflow`（自訂模式）、`hw_trigger_slope`、`hw_trigger_delay_s`（外部模式）、`sw_min_interval_ms`、`sw_queue_max`（軟體觸發模式） |
 
 隱藏的控制項必須停用，以防送出非作用中模式的過期值。
 
-頻率與週期 payload 保持原始數值：AC Filter `20 Hz` 以 `ac_bandwidth_hz: 20` 傳送，閘門時間為秒，逾時為 `auto` 或 `1s`。即時資料將頻率顯示為 `Hz`，週期顯示為 `s`，而不進行自動單位縮放。
+頻率與週期 payload 保持原始數值：AC 濾波器（AC filter）`20 Hz` 以 `ac_bandwidth_hz: 20` 傳送，閘門時間為秒，逾時為 `auto` 或 `1s`。即時資料將頻率顯示為 `Hz`，週期顯示為 `s`，而不進行自動單位縮放。
 
 ## 安全規則
 
@@ -678,21 +649,21 @@ logger、測試程序或外部 VISA 應用程式控制。並行控制可能干�
 
 未經使用者明確核准，請勿變更以下任何內容：
 
+SCPI 與量測設定：
+
 - SCPI 指令或指令順序。
 - VISA 逾時行為。
-- 觸發等待策略。
-- `TRIG:DEL`。
-- NPLC 行為。
-- Auto Zero 行為。
-- Auto Range 行為。
-- VM Comp 行為。
-- DCV Input Z 行為。
-- 停止行為。
-- 釋放回本機控制行為。
-- 清除順序。
-- 硬體觸發逾時處理。
+- `TRIG:DEL`、NPLC、自動歸零（Auto zero）、自動量程（Auto range）、VM Comp 與 DCV 輸入阻抗（DCV input Z）行為。
+
+觸發行為：
+
+- 觸發等待策略與硬體觸發逾時處理。
 - 硬體觸發讀取是否使用 `FETC?`。
 - 軟體觸發或立即讀取是否使用 `READ?`。
+
+停止與清理：
+
+- 停止行為、釋放回本機控制行為與清理順序。
 
 對於首次實機硬體快速功能健檢，請使用低風險的立即模式、啟用自動量程與較小的 bounded 取樣數。
 
@@ -706,8 +677,12 @@ logger、測試程序或外部 VISA 應用程式控制。並行控制可能干�
 
 後端配接器檔案：
 
-- `src/meters_tool_webui/web_ui.py`
-- `src/meters_tool_webui/launcher.py`
+- `src/meters_tool_webui/web_ui.py`（路由）
+- `src/meters_tool_webui/_run_manager.py`（執行生命週期與請求模型）
+- `src/meters_tool_webui/_web_payloads.py`（capabilities／status payload）
+- `src/meters_tool_webui/_run_request.py`（請求正規化）
+- `src/meters_tool_webui/_desktop_host.py` 與 `_desktop.py`（Desktop host、原生資料夾選擇器、開啟 CSV）
+- `src/meters_tool_webui/launcher.py`（瀏覽器 WebUI 啟動器）
 
 未經使用者明確核准，請勿變更 `pyproject.toml` 中的根套件 metadata。套件名稱、版本、相依套件、主控台指令、建置系統、pytest/ruff/mypy 設定以及 Core/CLI/WebUI 的擁有權皆為產品邊界決策。
 
@@ -720,9 +695,9 @@ logger、測試程序或外部 VISA 應用程式控制。並行控制可能干�
 
 連接埠已被使用：
 
-- 預設 Launcher 模式會自動嘗試下一個 Port，不論占用者是另一個 Meters Tool WebUI 或其他服務。系統同樣拒絕 bind 的 Port 也會以相同方式略過。
-- 固定的 `--port` 只會嘗試一次，若被占用則顯示錯誤。
-- 若全部自動候選都無法使用，請在 fallback 視窗輸入其他合法 Port 並選擇 Start；每次手動重試只嘗試該 Port。
+- 預設 Launcher 模式在候選 Port 被占用（不論占用者是另一個 Meters Tool WebUI 或其他服務）或因權限被拒絕 bind 時，自動嘗試下一個 Port；其他 bind 錯誤立即以 `Start failed` 結束啟動。
+- 固定的 `--port` 只會嘗試一次；衝突時顯示錯誤後 Launcher 隨即結束、視窗關閉，請換 Port 重新啟動。
+- 若全部自動候選都被略過，請在 fallback 視窗輸入其他合法 Port 並選擇 Start；每次手動重試只嘗試該 Port，失敗時視窗保留。
 - 對主控台伺服器，請選擇其他連接埠，例如 `--port 8768`，或停止現有的監聽程序。
 
 `q` 無法停止伺服器：
@@ -748,7 +723,7 @@ Open CSV 按鈕被停用：
 
 即時面板沒有取樣：
 
-- 確認執行已擷取到樣本。
+- 確認執行已擷取到取樣。
 - 確認 SSE 狀態串流正常，或輪詢備援正在運作。
 - 面板僅使用 Core 取樣事件；它不獨立查詢儀器或解析 CSV 檔案。
 - 如果即時讀值或儀器行為看起來無法解釋地不一致，請先確認是否有其他 Meters
@@ -759,4 +734,8 @@ Open CSV 按鈕被停用：
 - [WebUI／Desktop 使用者指南](USER_GUIDE.zh-TW.md)：面向操作人員的 WebUI／Desktop 使用指南。
 - [WebUI README](README.zh-TW.md)：本 WebUI 行為、API 與整合指南。
 - [WebUI 變更規則](web-ui-change-rules.md)：維護者與面向 Agent 的 UI 變更規則。
-- [WebUI 變更日誌](../../CHANGELOG.md)：專案版本發佈說明。
+- [WebUI 在地化合約](localization-contract.md)：瀏覽器在地化的擁有權、命名空間與盤點。
+- [支援型號](../core/supported-models.zh-TW.md)：確切的型號、連線、量測與觸發支援。
+- [文件風格](../documentation-style.zh-TW.md)：文件結構與 UI 用語規則。
+- [說明維護](../help/README.md)：隨附離線說明如何由來源文件重新產生。
+- [變更日誌](../../CHANGELOG.md)：專案版本發佈說明。

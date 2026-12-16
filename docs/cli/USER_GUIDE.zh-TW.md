@@ -79,7 +79,7 @@ Dry-run 與 simulation 適合在操作前檢查設定，但兩者都不能當作
 
 在檢查新的電腦、VISA 執行階段、連線或儀器設定時，請使用此流程。
 
-進行實機執行前，請確認沒有其他 Meters CLI、WebUI、logger、測試程序或外部 VISA 應用程式正在控制同一台實體儀器。同時控制可能干擾 SCPI 回應或儀器狀態。Meters Tool 不會以自動鎖定強制此前提。
+進行實機執行前，請確認沒有其他 Meters CLI、WebUI、工作器、測試程序或外部 VISA 應用程式正在控制同一台實體儀器。同時控制可能干擾 SCPI 回應或儀器狀態。Meters Tool 不會以自動鎖定強制此前提。
 
 1. 開啟 Keysight 34460A 或 34461A 電源並將其連接至電腦。
 2. 列出目前能回應 `*IDN?` 指令的資源：
@@ -131,15 +131,15 @@ CLI 預設使用電腦的 System VISA runtime，例如 Keysight IO Libraries Sui
 請指定支援連線的 VISA 資源。查詢前先停止儀器上的量測，並確認只有你正在控制該台儀器。
 
 ```powershell
-meters-tool read-errors --resource "<VISA_RESOURCE>" --max-reads 20
+.\meters-tool.exe read-errors --resource "<VISA_RESOURCE>" --max-reads 20
 ```
 
 每次 `SYST:ERR?` 查詢會移除一筆佇列中的錯誤。指令在第一次收到 No error 回覆，
 或達到最大讀取次數時停止。上限預設為 20 次。若最後一次讀取仍回傳錯誤，佇列可能還有其他錯誤。
 使用 `--json` 可輸出單一結構化結果。連線使用 PyVISA-py 時，請加上 `--visa-library @py`。
 
-使用 `meters-tool read-errors --simulate --model 34461A` 可讀取模擬佇列。
-使用 `meters-tool read-errors --dry-run --model 34461A` 可在未連接儀器的情況下預覽查詢。
+使用 `.\meters-tool.exe read-errors --simulate --model 34461A` 可讀取模擬佇列。
+使用 `.\meters-tool.exe read-errors --dry-run --model 34461A` 可在未連接儀器的情況下預覽查詢。
 
 ## 選擇量測類型
 
@@ -262,38 +262,63 @@ Worker 可能仍能正常回應並接受既有 Stop 指令；持續等待不一�
 
 ### 連線與輸出
 
-| 參數 | 說明 |
-| --- | --- |
-| `--resource` | 是儀器的 VISA 位址。請使用 `list-resources --live-only` 回傳的值，或由操作人員提供的已知資源。在 PowerShell 範例中，設定一次 `$env:METER_RESOURCE` 並傳遞 `--resource "$env:METER_RESOURCE"`，以便複製的命令能繼續使用選定的儀器。 |
-| `--visa-library` | 用於選擇 VISA backend。省略時使用 System VISA；34461A TCPIP 可選擇 `"@py"`。選擇 backend 不會解鎖未支援的型號、transport、量測或其他 Product 支援。 |
-| `list-resources --verify`、`--live-only` | 會開啟偵測到的 VISA 資源並查詢 `*IDN?`。`list-resources --live-only` 暗示了驗證並隱藏過期的項目。ASRL/RS-232 驗證使用短暫的有界限逾時，因此過期的序列埠項目不會阻擋後續的 USB 或 TCPIP 資源。序列埠結束字元選項 `--serial-read-termination` 與 `--serial-write-termination` 是僅用於 ASRL 驗證的 CLI 偵測相容性設定；它們不是擷取設定。 |
-| `--csv`、`--no-csv` | 是輸出檔案路徑。明確指定空字串或僅含空白的路徑，會在連線或建立檔案前以結束碼 `2` 拒絕，Dry-run 亦同。未使用 `--streaming` 時，若省略此項，CLI 會自動建立一個帶有時間戳記的 CSV 路徑。當您需要可預測的檔案位置以便進行檢閱或自動化處理時，請使用明確的路徑。可使用 `--no-csv` 停用本次 CSV 輸出；`--csv` 與 `--no-csv` 不可同時使用。預設 CSV 格式是 `data`；選擇 `--csv-format full` 可保留原有十欄，並可選用 `--csv-time-columns elapsed,delta`。 |
-| `--max-samples` | 用來限制簡單作業的執行次數。在進行快速功能健檢與驗證時請使用它，讓指令能自行停止。 |
+| 參數 | 預設／建議 | 說明 |
+| --- | --- | --- |
+| `--resource` | 執行時必填 | 儀器的 VISA 位址。 |
+| `--visa-library` | System VISA | 選擇 VISA backend；34461A TCPIP 可選擇 `"@py"`。 |
+| `--csv`、`--no-csv` | `data` 下的時間戳記 CSV（非 Streaming） | 輸出檔案路徑，或停用本次 CSV 輸出。 |
+| `--max-samples` | 未設定（無上限） | 限制簡單作業的執行次數；快速功能健檢與驗證時建議使用。 |
+
+附註：
+
+- `--resource` 請使用 `list-resources --live-only` 回傳的值，或由操作人員提供的已知資源。在 PowerShell 範例中，設定一次 `$env:METER_RESOURCE` 並傳遞 `--resource "$env:METER_RESOURCE"`，以便複製的命令能繼續使用選定的儀器。
+- 選擇 backend 不會解鎖未支援的型號、transport、量測或其他 Product 支援。
+- 明確指定空字串或僅含空白的 `--csv` 路徑，會在連線或建立檔案前以結束碼 `2` 拒絕，Dry-run 亦同。需要可預測的檔案位置時請使用明確路徑；`--csv` 與 `--no-csv` 不可同時使用。預設 CSV 格式是 `data`；選擇 `--csv-format full` 可保留原有十欄，並可選用 `--csv-time-columns elapsed,delta`。
+
+### 資源探測
+
+`list-resources` 是獨立的探測指令，不是執行設定：
+
+| 參數 | 預設／建議 | 說明 |
+| --- | --- | --- |
+| `list-resources --verify`、`--live-only` | 單純列出 | 會開啟偵測到的 VISA 資源並查詢 `*IDN?`；`--live-only` 暗示驗證並隱藏過期項目。 |
+
+ASRL/RS-232 驗證使用短暫的有界限逾時，因此過期的序列埠項目不會阻擋後續的 USB 或 TCPIP 資源。序列埠結束字元選項 `--serial-read-termination` 與 `--serial-write-termination` 是僅用於 ASRL 驗證的 CLI 偵測相容性設定；它們不是擷取設定。
 
 ### 量測設定
 
-| 參數 | 說明 |
-| --- | --- |
-| `--auto-range` | （自動量程）讓儀器自行選擇量程。除非量測設定要求固定量程，否則請保持啟用自動量程。 |
-| `--range` | 當自動量程停用時，使用 `--range` 來選擇手動量程。請選擇一個能安全涵蓋預期訊號的量程。 |
-| `--nplc` | 控制直流與電阻量測的積分時間。較高的數值速度較慢，但可能更穩定。AC、頻率與週期模式僅接受中性的預設值，因為它們不會寫入 NPLC SCPI 指令。 |
-| `--auto-zero` | (自動歸零) 控制直流與電阻量測的偏移處理。它可以提高精確度，但可能會減慢讀取速度。AC、頻率與週期模式不會寫入 Auto Zero SCPI 指令。 |
-| `--ac-bandwidth-hz` | (交流頻寬/濾波器) 適用於交流電壓、交流電流、頻率與週期。頻率與週期省略此選項時預設為 `20` Hz。 |
-| `--gate-time-s` | 僅適用於頻率與週期。可選 `0.01`、`0.1` 或 `1` 秒；預設為 `0.1` 秒。 |
-| `--freq-period-timeout` | 僅適用於頻率。除非量測程序要求 `1s` 行為，否則請保持預設的 `auto`。週期不會傳送逾時指令；搭配週期明確指定此選項將被拒絕。 |
-| `--current-terminal` | (電流端子) 適用於電流量測。請與儀器上實際使用的電流端子保持一致。 |
-| `--dcv-input-impedance` | 適用於直流電壓與直流電壓比。`default` 會保留儀器目前設定，`10m` 選擇 10 MOhm，`auto` 則啟用儀器的自動／高輸入阻抗行為。除非量測程序要求其他輸入阻抗，否則保持 `default`。 |
-| `--vm-comp-slope` | 控制後面板 VM Comp 輸出脈衝的斜率。省略此選項會保持 VM Comp 不變；只有測試設定明確使用該輸出時，才選擇 `pos` 或 `neg`。 |
+| 參數 | 預設／建議 | 說明 |
+| --- | --- | --- |
+| `--auto-range` | `on` | （自動量程）讓儀器自行選擇量程；除非量測設定要求固定量程，否則保持啟用。 |
+| `--range` | 未設定 | 自動量程停用時的手動量程；請選擇能安全涵蓋預期訊號的量程。 |
+| `--nplc` | `1.0` | 直流與電阻量測的積分時間；較高的數值速度較慢，但可能更穩定。 |
+| `--auto-zero` | `on` | （自動歸零）支援的直流與電阻量測的偏移處理；可提高精確度，但可能減慢讀取速度。 |
+| `--ac-bandwidth-hz` | AC：保持目前設定；頻率與週期：`20` Hz | （交流頻寬/濾波器）適用於交流電壓、交流電流、頻率與週期。 |
+| `--gate-time-s` | `0.1` 秒 | 僅適用於頻率與週期；可選 `0.01`、`0.1` 或 `1` 秒。 |
+| `--freq-period-timeout` | `auto` | 僅適用於頻率；除非量測程序要求 `1s` 行為，否則保持 `auto`。 |
+| `--current-terminal` | 未設定 | （電流端子）請與儀器上實際使用的電流端子保持一致。 |
+| `--dcv-input-impedance` | `default` | 僅適用於直流電壓與直流電壓比。 |
+| `--vm-comp-slope` | 未設定（保持不變） | 後面板 VM Comp 輸出脈衝斜率；只有測試設定明確使用該輸出時，才選擇 `pos` 或 `neg`。 |
+
+量測附註：
+
+- AC、頻率與週期模式僅接受中性的 `--nplc` 預設值，因為它們不會寫入 NPLC SCPI 指令。
+- Auto Zero 例外：DCV 比率僅接受預設/啟用（on）行為；4 線電阻、AC、頻率與週期模式不會寫入 Auto Zero SCPI 指令；`--auto-zero once` 僅適用於 DC 電流、DC 電壓與 2 線電阻。
+- 週期不會傳送逾時指令；搭配週期明確指定 `--freq-period-timeout` 將被拒絕。
+- 電流端子配對：34460A 拒絕 `--current-terminal` 選擇。34461A 的 10 A 量程需要 `--current-terminal 10`，而 `--current-terminal 10` 僅適用於 10 A 量程。
+- `--dcv-input-impedance default` 會保留儀器目前設定，`10m` 選擇 10 MOhm，`auto` 則啟用儀器的自動／高輸入阻抗行為。除非量測程序要求其他輸入阻抗，否則保持 `default`。
 
 ### 觸發設定
 
-| 參數 | 說明 |
-| --- | --- |
-| `--hw-trigger-delay-s`、`--hw-trigger-slope` | 對外部觸發模式而言，`--hw-trigger-delay-s` 設定觸發後的延遲，`--hw-trigger-slope` 選擇實體觸發邊緣。請與實際連接的觸發訊號源保持一致。 |
-| `--sw-min-interval-ms`、`--sw-queue-max` | 對手動軟體觸發作業而言，`--sw-min-interval-ms` 可限制軟體觸發被接受的最快間隔，`--sw-queue-max` 則限制排隊等待處理的觸發工作。除非觸發來源或測試程序需要明確的節流或 queue 控制，否則保持預設值。軟體觸發也可以攜帶 metadata；這些 metadata 會隨觸發／sample 輸出記錄，適合標示 DUT、batch 或 step 等識別資訊。 |
-| `--trigger-timeout-ms` | (觸發逾時) 控制觸發工作流程在進入保護性逾時路徑前的等待時間。只有在量測設定刻意要等待更長時間時，才調高此值。 |
+| 參數 | 預設／建議 | 說明 |
+| --- | --- | --- |
+| `--hw-trigger-delay-s`、`--hw-trigger-slope` | `0` 秒、`neg` | 外部觸發延遲與實體觸發邊緣；請與實際連接的觸發訊號源保持一致。 |
+| `--sw-min-interval-ms`、`--sw-queue-max` | `0`、`0`（預設值） | 手動軟體觸發作業的節流與 queue 上限。 |
+| `--trigger-timeout-ms` | `10000` | （觸發逾時）觸發工作流程在進入保護性逾時路徑前的等待時間。 |
 
-若需要指令選項及 CLI 層級的可接受值、範圍與預設值，請執行 `meters-tool <command> --help`（例如 `.\meters-tool.exe start-trigger-record --help`）。型號特定的支援與限制仍以 Core 驗證及前述「支援型號」範圍為準。
+除非觸發來源或測試程序需要明確的節流或 queue 控制，否則軟體觸發限制保持預設值。軟體觸發也可以攜帶 metadata；這些 metadata 會隨觸發／sample 輸出記錄，適合標示 DUT、batch 或 step 等識別資訊。只有在量測設定刻意要等待更長時間時，才調高 `--trigger-timeout-ms`。
+
+若需要指令選項及 CLI 層級的可接受值、範圍與預設值，請執行 `.\meters-tool.exe <command> --help`（例如 `.\meters-tool.exe start-trigger-record --help`）。型號特定的支援與限制仍以 Core 驗證及前述「支援型號」範圍為準。
 
 ## 自動化 Streaming
 
@@ -301,7 +326,7 @@ Worker 可能仍能正常回應並接受既有 Stop 指令；持續等待不一�
 
 Streaming 只有明確指定 `--csv PATH` 才保存 CSV。也接受 `--streaming --no-csv`；單獨設定 CSV 格式不會啟用存檔。Orchestrator 可以顯示或保存接收的 Sample Events。
 
-無限模擬使用既有 `meters-tool stop --port PORT --json` 停止，Port 由 Ready 回報；
+無限模擬使用既有 `.\meters-tool.exe stop --port PORT --json` 停止，Port 由 Ready 回報；
 互動操作也可使用 Ctrl+C。Simple Immediate 模擬保留既有擷取速度，請持續讀取
 stdout，避免在記憶體保留無限增長的樣本清單。External Custom 無限模擬只啟動
 一次 Armed 擷取直到 Stop，不會自動進行有限次數的重新準備循環。
@@ -335,9 +360,9 @@ timestamp_utc_plus_8,value,unit
 
 對於有界限的驗證作業，建議使用 `--max-samples` 讓作業自行停止。
 
-若要停止正在執行中的工作器 (worker)，請使用下列其中一種停止路徑：
+若要停止正在執行中的工作器，請使用下列其中一種停止路徑：
 
-- 在 logger 終端機按下 `q` 鍵；
+- 在記錄終端機按下 `q` 鍵；
 - 按下 `Ctrl+C` 或 `Ctrl+Break`；
 - 從另一個終端機執行 stop 指令：
 
@@ -349,12 +374,8 @@ timestamp_utc_plus_8,value,unit
 
 ## 常見問題
 
-如果找不到 `meters-tool.exe`，請完整解壓縮 ZIP，開啟版本化發佈資料夾，並確認其中存在 `meters-tool.exe`。
-
-如果 `list-resources` 顯示過期的資源，請使用 `list-resources --verify` 來查看哪些資源有回應，以及其他資源失敗的原因。如果您只想要對 `*IDN?` 做出回應的資源，請使用 `--live-only`。如果 ASRL/RS-232 資源回報了與結束字元相關的過期結果，請使用 `--serial-read-termination` 或 `--serial-write-termination` 重試偵測；這些選項僅影響 ASRL 驗證。
-
-如果找不到任何作用中 (live) 的資源，請檢查儀器電源、USB/LAN/GPIB 連線、VISA 驅動程式的可見度，以及是否有其他程式正在佔用該儀器。
-
-如果在開啟儀器前作業就被阻擋，請閱讀驗證錯誤訊息，並調整其指出的選項設定。CLI 會在進行實機 I/O 之前驗證常見設定。
-
-如果硬體觸發作業似乎在等待，請確認實體觸發訊號、斜率 (slope)、延遲 (delay) 與逾時 (timeout) 設定。遺失觸發邊緣 (trigger edges) 訊號會導致作業根據設定的逾時行為繼續等待或重新準備 (re-arm)。
+- **症狀：**找不到 `meters-tool.exe`。**先檢查：**完整解壓縮 ZIP，開啟版本化發佈資料夾，並確認其中存在 `meters-tool.exe`。
+- **症狀：**`list-resources` 顯示過期的資源。**先檢查：**使用 `list-resources --verify` 查看哪些資源有回應，以及其他資源失敗的原因；如果只想要對 `*IDN?` 做出回應的資源，請使用 `--live-only`。如果 ASRL/RS-232 資源回報了與結束字元相關的過期結果，請使用 `--serial-read-termination` 或 `--serial-write-termination` 重試偵測；這些選項僅影響 ASRL 驗證。
+- **症狀：**找不到任何作用中 (live) 的資源。**先檢查：**儀器電源、USB/LAN 連線、VISA 驅動程式的可見度，以及是否有其他程式正在佔用該儀器。
+- **症狀：**在開啟儀器前作業就被阻擋。**先檢查：**閱讀驗證錯誤訊息，並調整其指出的選項設定；CLI 會在進行實機 I/O 之前驗證常見設定。
+- **症狀：**硬體觸發作業似乎在等待。**先檢查：**實體觸發訊號、斜率 (slope)、延遲 (delay) 與逾時 (timeout) 設定。遺失觸發邊緣 (trigger edges) 訊號會導致作業根據設定的逾時行為繼續等待或重新準備 (re-arm)。
