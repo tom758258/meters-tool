@@ -44,9 +44,17 @@ def test_ci_separates_windows_validation_and_real_packaging_from_release_accepta
     ):
         assert f"  {job}" in workflow
     assert "needs: detect-validation-changes" in workflow
-    assert "steps.filter.outputs.validation" in workflow
+    # Each conditional Windows job is gated by its own responsibility
+    # filter, so a release-tooling change cannot trigger the wrapper or
+    # validation-helper jobs that never test it (and vice versa).
+    assert "steps.filter.outputs.windows_validation" in workflow
+    assert "steps.filter.outputs.packaging_validation" in workflow
+    assert "steps.filter.outputs.release_validation" in workflow
     assert "steps.filter.outputs.packaging" in workflow
     assert "steps.filter.outputs.release_layout" in workflow
+    assert "outputs.windows_validation == 'true'" in workflow
+    assert "outputs.packaging_validation == 'true'" in workflow
+    assert "outputs.release_validation == 'true'" in workflow
     assert "scripts\\release-acceptance.ps1" not in workflow
     assert r".\scripts\build_desktop.ps1" in workflow
     assert r".\scripts\build_release.ps1" in workflow
@@ -66,40 +74,64 @@ def test_ci_separates_windows_validation_and_real_packaging_from_release_accepta
 
 def test_path_filters_cover_safety_changes_without_building_for_simple_docs():
     filters = change_filters(WORKFLOW.read_text(encoding="utf-8"))
-    assert set(filters) == {"validation", "packaging", "release_layout"}
+    categories = (
+        "windows_validation",
+        "packaging_validation",
+        "release_validation",
+        "packaging",
+        "release_layout",
+    )
+    assert tuple(filters) == categories
+    # Flags are (windows_validation, packaging_validation,
+    # release_validation, packaging, release_layout). Each file triggers
+    # only the conditional jobs that actually test or build with it;
+    # packaging/release_layout together gate the real Windows packaging
+    # smoke, in desktop mode or full release-layout mode respectively.
     expected = {
-        "README.md": (False, False, False),
-        "src/meters_tool_core/acquisition.py": (True, True, False),
-        "src/meters_tool_cli/_parser.py": (True, True, False),
-        "src/meters_tool_cli/help/cli.html": (False, True, False),
-        "src/meters_tool_webui/server.py": (False, True, False),
-        "src/meters_tool_cli/cli.py": (True, True, False),
-        "src/meters_tool_webui/static/app.js": (False, True, False),
-        "desktop/main.cjs": (False, True, False),
-        "desktop/package.json": (False, True, True),
-        "scripts/_artifact_privacy.ps1": (True, False, False),
-        "scripts/_frequency_period_scpi_probe.py": (True, False, False),
-        "scripts/_validation_helpers.ps1": (True, False, False),
-        "scripts/live-cli-check.ps1": (True, False, False),
-        "scripts/check_text_hygiene.py": (False, False, False),
-        "scripts/release-acceptance.ps1": (True, False, False),
-        "scripts/build_windows_bundle.ps1": (False, True, False),
-        "scripts/build_desktop.ps1": (False, True, False),
-        "scripts/build_release.ps1": (True, True, True),
-        "scripts/release_tool.py": (True, True, True),
-        "scripts/release_builders.py": (True, True, True),
-        "scripts/release_artifacts.py": (True, True, True),
-        "scripts/desktop_bundle_smoke.py": (True, True, True),
-        "scripts/meters-tool-windows.spec": (False, True, False),
-        "tests/cli/test_live_artifact_privacy.py": (True, False, False),
-        "tests/packaging/test_validation_helpers.py": (True, False, False),
-        "tests/packaging/test_release_acceptance.py": (True, False, False),
-        "tests/packaging/test_release_artifacts.py": (True, False, False),
-        "docs/help/README.md": (False, True, False),
-        "pyproject.toml": (True, True, True),
-        ".github/workflows/tests.yml": (True, True, False),
-        ".github/workflows/build-windows.yml": (True, True, True),
+        "README.md": (False, False, False, False, False),
+        "src/meters_tool_core/acquisition.py": (True, True, False, True, False),
+        "src/meters_tool_cli/_parser.py": (True, True, False, True, False),
+        "src/meters_tool_cli/help/cli.html": (False, False, False, True, False),
+        "src/meters_tool_webui/server.py": (False, False, False, True, False),
+        "src/meters_tool_cli/cli.py": (True, True, False, True, False),
+        "src/meters_tool_webui/static/app.js": (False, False, False, True, False),
+        "desktop/main.cjs": (False, False, False, True, False),
+        "desktop/package.json": (False, False, False, True, True),
+        "desktop/package-lock.json": (False, False, False, True, True),
+        "scripts/_artifact_privacy.ps1": (True, True, False, False, False),
+        "scripts/_frequency_period_scpi_probe.py": (True, False, False, False, False),
+        "scripts/_validation_helpers.ps1": (True, True, False, False, False),
+        "scripts/live-cli-check.ps1": (True, False, False, False, False),
+        "scripts/preflight-cli.ps1": (True, False, False, False, False),
+        "scripts/check_text_hygiene.py": (False, False, False, False, False),
+        # Thin entry points: the acceptance entry is exercised by the
+        # wrapper job and the release-tooling contracts; the ordinary
+        # build entries are exercised by the real packaging smoke, and
+        # the release entry additionally by the release-tooling contracts.
+        "scripts/release-acceptance.ps1": (True, False, True, False, False),
+        "scripts/build_windows_bundle.ps1": (False, False, False, True, False),
+        "scripts/build_desktop.ps1": (False, False, False, True, False),
+        "scripts/build_release.ps1": (False, False, True, True, True),
+        # Migrated Python release tooling: focused release contracts plus
+        # the real Windows build. desktop_bundle_smoke is imported by the
+        # build entry but only executed during acceptance, so it uses the
+        # desktop-mode smoke rather than the full release-layout build.
+        "scripts/release_tool.py": (False, False, True, True, True),
+        "scripts/release_builders.py": (False, False, True, True, True),
+        "scripts/release_artifacts.py": (False, False, True, True, True),
+        "scripts/desktop_bundle_smoke.py": (False, False, True, True, False),
+        "scripts/meters-tool-windows.spec": (False, False, False, True, False),
+        "tests/cli/test_cli_wrappers.py": (True, False, False, False, False),
+        "tests/cli/test_live_artifact_privacy.py": (True, False, False, False, False),
+        "tests/packaging/test_validation_helpers.py": (False, True, False, False, False),
+        "tests/packaging/test_release_acceptance.py": (False, False, True, False, False),
+        "tests/packaging/test_release_artifacts.py": (False, False, True, False, False),
+        "docs/help/README.md": (False, False, False, True, False),
+        "pyproject.toml": (True, True, True, True, True),
+        "uv.lock": (True, True, True, True, False),
+        ".github/workflows/tests.yml": (True, True, True, True, False),
+        ".github/workflows/build-windows.yml": (False, False, True, True, True),
     }
     for path, flags in expected.items():
-        actual = tuple(affected(filters, path, category) for category in filters)
+        actual = tuple(affected(filters, path, category) for category in categories)
         assert actual == flags, (path, actual, flags)

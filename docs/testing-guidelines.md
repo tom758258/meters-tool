@@ -89,8 +89,10 @@ The `Tests` GitHub Actions workflow runs for pull requests and pushes to
   sdist, and packaged entry points. This smoke is **not** formal release
   acceptance and produces no releasable artifacts.
 
-The path filter uses separate `validation`, `packaging`, and `release_layout`
-outputs. It controls only the two expensive Windows jobs. Invalid or
+The path filter uses separate `windows_validation`, `packaging_validation`,
+`release_validation`, `packaging`, and `release_layout` outputs, so each
+conditional Windows job runs only for the inputs it actually tests or builds
+with. Invalid or
 inaccessible change-detection data must fail the workflow rather than report
 an accepted result without validation. No-hardware tests never open physical
 VISA resources; real-instrument validation is opt-in and operator-controlled.
