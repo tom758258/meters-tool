@@ -17,7 +17,9 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      validation: ${{ steps.filter.outputs.validation }}
+      windows_validation: ${{ steps.filter.outputs.windows_validation }}
+      packaging_validation: ${{ steps.filter.outputs.packaging_validation }}
+      release_validation: ${{ steps.filter.outputs.release_validation }}
       packaging: ${{ steps.filter.outputs.packaging }}
       release_layout: ${{ steps.filter.outputs.release_layout }}
     steps:
@@ -29,7 +31,7 @@ jobs:
         with:
           base: ${{ github.event.repository.default_branch }}
           filters: |
-            validation:
+            windows_validation:
               - 'src/meters_tool_core/*.py'
               - 'src/meters_tool_core/**/*.py'
               - 'src/meters_tool_cli/*.py'
@@ -42,8 +44,30 @@ jobs:
               - 'scripts/release-acceptance.ps1'
               - 'tests/cli/test_cli_wrappers.py'
               - 'tests/cli/test_live_artifact_privacy.py'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - '.github/workflows/tests.yml'
+            packaging_validation:
+              - 'src/meters_tool_core/*.py'
+              - 'src/meters_tool_core/**/*.py'
+              - 'src/meters_tool_cli/*.py'
+              - 'src/meters_tool_cli/**/*.py'
+              - 'scripts/_artifact_privacy.ps1'
+              - 'scripts/_validation_helpers.ps1'
               - 'tests/packaging/test_validation_helpers.py'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - '.github/workflows/tests.yml'
+            release_validation:
+              - 'scripts/release-acceptance.ps1'
+              - 'scripts/build_release.ps1'
+              - 'scripts/release_tool.py'
+              - 'scripts/release_builders.py'
+              - 'scripts/release_artifacts.py'
+              - 'scripts/desktop_bundle_smoke.py'
+              - '.github/workflows/build-windows.yml'
               - 'tests/packaging/test_release_acceptance.py'
+              - 'tests/packaging/test_release_artifacts.py'
               - 'pyproject.toml'
               - 'uv.lock'
               - '.github/workflows/tests.yml'
@@ -51,6 +75,10 @@ jobs:
               - 'src/**'
               - 'desktop/**'
               - 'scripts/build*.ps1'
+              - 'scripts/release_tool.py'
+              - 'scripts/release_builders.py'
+              - 'scripts/release_artifacts.py'
+              - 'scripts/desktop_bundle_smoke.py'
               - 'scripts/meters-tool-windows.spec'
               - 'scripts/generate_help.py'
               - 'docs/help/**'
@@ -60,6 +88,9 @@ jobs:
               - '.github/workflows/build-windows.yml'
             release_layout:
               - 'scripts/build_release.ps1'
+              - 'scripts/release_tool.py'
+              - 'scripts/release_builders.py'
+              - 'scripts/release_artifacts.py'
               - 'desktop/package.json'
               - 'desktop/package-lock.json'
               - 'pyproject.toml'
@@ -99,7 +130,7 @@ jobs:
           PUSH_SHA: ${{ github.sha }}
         run: python scripts/check_changed_whitespace.py
       - name: Run Ruff
-        run: ./.venv/bin/python -m ruff check src tests
+        run: ./.venv/bin/python -m ruff check src tests scripts/release_tool.py scripts/release_builders.py scripts/release_artifacts.py scripts/desktop_bundle_smoke.py
       - name: Check WebUI JavaScript syntax
         run: |
           set -euo pipefail
@@ -222,7 +253,7 @@ jobs:
   windows-validation:
     name: Windows PowerShell validation
     needs: detect-validation-changes
-    if: needs.detect-validation-changes.outputs.validation == 'true'
+    if: needs.detect-validation-changes.outputs.windows_validation == 'true'
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -247,7 +278,7 @@ jobs:
   packaging-validation:
     name: Packaging validation
     needs: detect-validation-changes
-    if: needs.detect-validation-changes.outputs.validation == 'true'
+    if: needs.detect-validation-changes.outputs.packaging_validation == 'true'
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -271,7 +302,7 @@ jobs:
   release-acceptance-validation:
     name: Release Acceptance validation
     needs: detect-validation-changes
-    if: needs.detect-validation-changes.outputs.validation == 'true'
+    if: needs.detect-validation-changes.outputs.release_validation == 'true'
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -285,11 +316,12 @@ jobs:
         run: uv sync --python 3.13 --all-extras --locked --link-mode=copy
       - name: Prepare pytest temp root
         run: python -c "from pathlib import Path; Path('.tmp_tests').mkdir(parents=True, exist_ok=True)"
-      - name: Run release acceptance script contracts
+      - name: Run release tooling contracts
         run: >-
           .\.venv\Scripts\python.exe -m pytest -q -rs
           --basetemp .tmp_tests/ci-release-script-contracts
           tests/packaging/test_release_acceptance.py
+          tests/packaging/test_release_artifacts.py
 
   windows-packaging-smoke:
     name: Windows packaging smoke

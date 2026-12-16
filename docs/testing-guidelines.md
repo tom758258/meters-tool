@@ -72,12 +72,20 @@ The `Tests` GitHub Actions workflow runs for pull requests and pushes to
   exact-scope support, stop/cleanup, CLI/Worker, WebUI, and simulation contracts.
 - **Windows Python 3.10, 3.12, and 3.13** run cross-platform Windows-specific
   behavioral contracts and source-level package/layout contracts. Python
-  3.10/3.12 additionally run a small PowerShell-to-Python boundary smoke suite.
-  All Python matrix jobs build the Python distribution and smoke CLI entry points.
+  3.10/3.12 additionally run a small PowerShell-to-Python boundary smoke suite
+  (`windows_boundary_smoke`), which includes the release-acceptance entry
+  rejection cases whose version, target, and output-root checks are delegated
+  to the Python release tooling; this keeps those cases covered on every pull
+  request and `main` push without triggering the full PowerShell validation
+  job for release-tooling-only changes. All Python matrix jobs build the
+  Python distribution and smoke CLI entry points.
 - **Windows PowerShell validation** runs conditionally for Core/CLI Python,
   validation scripts and their tests, and shared dependency/workflow inputs. It owns `windows_powershell`
-  tests, wrapper runtime behavior, preflight/live PlanOnly boundaries, and
-  contract tests for `release-acceptance.ps1`. These tests **do not execute**
+  tests, wrapper runtime behavior, and preflight/live PlanOnly boundaries.
+  The separate **Release Acceptance validation** job runs only the focused
+  Python release-tooling contracts (`test_release_acceptance.py` and
+  `test_release_artifacts.py`) on both pull requests and `main` pushes; it
+  never runs the complete suite. These tests **do not execute**
   a full formal release acceptance or contact real instruments.
 - **Windows packaging smoke** runs conditionally on package, Core/CLI/WebUI,
   Desktop, or build-input changes. It performs a real PyInstaller/Electron
@@ -86,17 +94,29 @@ The `Tests` GitHub Actions workflow runs for pull requests and pushes to
   sdist, and packaged entry points. This smoke is **not** formal release
   acceptance and produces no releasable artifacts.
 
-The path filter uses separate `validation`, `packaging`, and `release_layout`
-outputs. It controls only the two expensive Windows jobs. Invalid or
+The path filter uses separate `windows_validation`, `packaging_validation`,
+`release_validation`, `packaging`, and `release_layout` outputs, so each
+conditional Windows job runs only for the inputs it actually tests or builds
+with. Invalid or
 inaccessible change-detection data must fail the workflow rather than report
 an accepted result without validation. No-hardware tests never open physical
 VISA resources; real-instrument validation is opt-in and operator-controlled.
 
 `release-acceptance.ps1` remains a separate, explicitly invoked formal release
-candidate gate. It must run on a clean, unchanged committed `HEAD`, test the
-entire no-hardware workspace, build its release artifacts from one source
-snapshot, validate installs and packaging, and verify SHA-256 digests. Passing
-CI packaging smoke does not authorize a GitHub Release or promote any live
-support scope. The existing manual `Build Windows` workflow provides build
-artifacts and optional draft release handling; its `release` mode invokes
-`build_release.ps1`, not formal `release-acceptance.ps1`.
+candidate gate. The four PowerShell build/acceptance scripts are thin entry
+points over the shared Python release tooling (`scripts/release_tool.py` with
+`scripts/release_builders.py`), so ordinary bundle/Desktop/release builds and
+formal acceptance share the same builders. Acceptance must run on a clean,
+unchanged committed `HEAD`, always run the entire no-hardware workspace once
+in order (`-m "not hardware"`; no earlier test result is reused), build its
+release artifacts once from one source snapshot without overwriting an
+existing version directory, validate layout, metadata, licenses, separate
+locked wheel/sdist installs and packaged CLI/Launcher/Worker/Host behavior,
+run preflight and PlanOnly, and verify the final SHA-256 digests of the
+original artifacts it hands off. Passing CI packaging smoke does not authorize
+a GitHub Release or promote any live support scope. The existing manual
+`Build Windows` workflow provides build artifacts and optional draft release
+handling; its `release` mode invokes `build_release.ps1`, not formal
+`release-acceptance.ps1`, and a Draft is created only when explicitly
+requested from `main` after a passing acceptance whose downloaded artifacts
+and report are re-verified against the accepted commit.

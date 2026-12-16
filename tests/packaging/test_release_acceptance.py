@@ -1,6 +1,24 @@
+"""Behavior contracts for the Python release builders and formal acceptance.
+
+These tests use fake build tools and a temporary Git repository. They protect
+the release boundaries (one snapshot, one build, no overwrite, fixed full
+test run, original-artifact handoff) without Windows, hardware, or a real
+PyInstaller/Electron build; those run in the Windows packaging smoke and the
+manual Build Windows workflow.
+"""
+
 from __future__ import annotations
 
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tarfile
+import zipfile
 from pathlib import Path
+
+import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -13,298 +31,509 @@ WINDOWS_SPEC = REPO_ROOT / "scripts" / "meters-tool-windows.spec"
 DESKTOP_MAIN = REPO_ROOT / "desktop" / "main.cjs"
 DESKTOP_PACKAGE = REPO_ROOT / "desktop" / "package.json"
 TESTS_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "tests.yml"
+BUILD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build-windows.yml"
 OLD_CLI_BUILDER = REPO_ROOT / "scripts" / "build_cli_exe.ps1"
 OLD_WEBUI_BUILDER = REPO_ROOT / "scripts" / "build_webui_exe.ps1"
 OLD_RELEASE_CHECK = REPO_ROOT / "scripts" / "release-cli-check.ps1"
 
 
-def release_acceptance_text() -> str:
-    return RELEASE_ACCEPTANCE.read_text(encoding="utf-8-sig")
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+import desktop_bundle_smoke as runtime_smoke  # noqa: E402
+import release_builders as builders  # noqa: E402
+import release_tool as tool  # noqa: E402
+from release_artifacts import (  # noqa: E402
+    REQUIRED_BUNDLE_FILES,
+    REQUIRED_EXES,
+    release_names,
+    verify_assets,
+)
 
 
-def test_release_acceptance_replaces_cli_release_check():
+def git_at(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
+
+@pytest.fixture
+def source_repo(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    monkeypatch.setattr(builders, "ROOT", root)
+    monkeypatch.setattr(builders, "TMP", root / ".tmp_tests")
+    monkeypatch.setattr(tool, "TMP", root / ".tmp_tests")
+    monkeypatch.setattr(runtime_smoke, "ROOT", root)
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "meters-tool"\nversion = "4.0.0"\nrequires-python = ">=3.10"\n'
+        'dependencies = ["example-package>=1"]\n'
+        '[project.optional-dependencies]\nall = ["extra-package>=2"]\n'
+        'dev = ["windows-package; sys_platform == \'win32\'"]\n'
+        '[project.scripts]\nmeters-tool = "meters_tool_cli.cli:main"\n',
+        encoding="utf-8",
+    )
+    (root / "desktop").mkdir()
+    (root / "desktop/package.json").write_text('{"version":"4.0.0"}', encoding="utf-8")
+    (root / "desktop/package-lock.json").write_text(
+        '{"version":"4.0.0","packages":{"":{"version":"4.0.0"}}}', encoding="utf-8"
+    )
+    (root / "scripts").mkdir()
+    (root / "scripts/meters-tool-windows.spec").write_text("# fixture\n", encoding="utf-8")
+    for notice in builders.LICENSE_NOTICES:
+        path = root / notice
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("notice\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".tmp_tests/\ndist/\nbuild/\nrelease/\n", encoding="utf-8")
+    (root / "marker.txt").write_text("original", encoding="utf-8")
+    git_at(root, "init")
+    git_at(root, "config", "user.email", "fixture@example.invalid")
+    git_at(root, "config", "user.name", "Fixture")
+    git_at(root, "add", ".")
+    git_at(root, "commit", "-m", "Fixture")
+    return root
+
+
+def make_bundle_files(bundle: Path) -> None:
+    for relative in REQUIRED_BUNDLE_FILES:
+        path = bundle / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture")
+    (bundle / "resources").mkdir(parents=True, exist_ok=True)
+    (bundle / "resources/app.asar").write_bytes(b"app")
+
+
+DISTRIBUTION_METADATA = (
+    b"Name: meters-tool\nVersion: 4.0.0\nRequires-Python: >=3.10\n"
+    b"Requires-Dist: Example_Package>=1\n"
+    b"Provides-Extra: all\nRequires-Dist: extra-package>=2; extra == \"all\"\n"
+    b"Provides-Extra: dev\n"
+    b"Requires-Dist: Windows_Package; sys_platform == \"win32\" and extra == \"dev\"\n\n"
+)
+
+
+def fake_distribution_build(destination, *, wheel_metadata=DISTRIBUTION_METADATA,
+                            sdist_metadata=DISTRIBUTION_METADATA):
+    _, wheel, sdist, _ = release_names("4.0.0")
+    with zipfile.ZipFile(destination / wheel, "w") as archive:
+        archive.writestr("meters_tool-4.0.0.dist-info/METADATA", wheel_metadata)
+        archive.writestr("meters_tool-4.0.0.dist-info/entry_points.txt",
+                         "[console_scripts]\nmeters-tool = meters_tool_cli.cli:main\n")
+        for package in ("meters_tool_core", "meters_tool_cli", "meters_tool_webui"):
+            archive.writestr(f"{package}/__init__.py", "")
+    with tarfile.open(destination / sdist, "w:gz") as archive:
+        member = tarfile.TarInfo("meters_tool-4.0.0/PKG-INFO")
+        member.size = len(sdist_metadata)
+        archive.addfile(member, io.BytesIO(sdist_metadata))
+
+
+def test_bundle_builder_runs_pyinstaller_and_copies_license_notices(source_repo):
+    root = source_repo
+    calls = []
+
+    def invoke(name, *args, **kwargs):
+        calls.append((name, args, kwargs))
+        bundle = root / "dist/meters-tool"
+        bundle.mkdir(parents=True)
+        for exe in REQUIRED_EXES - {"Meters Tool.exe"}:
+            (bundle / exe).write_bytes(b"fixture")
+        (bundle / "_internal").mkdir()
+        return ""
+
+    bundle = builders.build_bundle(invoke=invoke, require_windows=False)
+    assert bundle == root / "dist/meters-tool"
+    [(name, args, kwargs)] = calls
+    assert name == "build_windows_bundle"
+    assert args[1:3] == ("-m", "PyInstaller")
+    assert "--noconfirm" in args
+    assert args[args.index("--distpath") + 1] == root / "dist"
+    assert args[args.index("--workpath") + 1] == root / "build/pyinstaller-windows-bundle"
+    assert args[-2:] == ("--source-root", root)
+    assert kwargs["env"] == {"PYTHONPATH": str(root / "src")}
+    for notice in builders.LICENSE_NOTICES:
+        assert (bundle / notice).read_text(encoding="utf-8") == "notice\n"
+
+    with pytest.raises(RuntimeError):
+        builders.build_bundle("../outside", invoke=invoke, require_windows=False)
+    with pytest.raises(RuntimeError):
+        builders.build_bundle(work_root="../outside", invoke=invoke, require_windows=False)
+    with pytest.raises(RuntimeError):
+        builders.build_bundle(source_root="../outside", invoke=invoke, require_windows=False)
+    assert len(calls) == 1
+
+
+def test_desktop_builder_merges_shared_bundle_and_validates_layout(source_repo):
+    root = source_repo
+    calls = []
+
+    def bundle_builder(dist, work, source, *, invoke):
+        calls.append(("bundle", dist, work, source))
+        make_bundle_files(source / "dist/meters-tool")
+
+    def invoke(name, *args, **kwargs):
+        calls.append((name, args, kwargs.get("cwd")))
+        if name == "npm_dist_win":
+            desktop = root / "dist/desktop/win-unpacked"
+            desktop.mkdir(parents=True)
+            (desktop / "Meters Tool.exe").write_bytes(b"electron")
+            (desktop / "resources").mkdir()
+            (desktop / "resources/app.asar").write_bytes(b"app")
+        return ""
+
+    # Stale owned outputs are replaced; unrelated files are left alone.
+    stale = root / "dist/desktop/win-unpacked"
+    stale.mkdir(parents=True)
+    (stale / "stale.txt").touch()
+    (root / "dist/keep.txt").touch()
+
+    directory = builders.build_desktop(
+        invoke=invoke, require_windows=False, bundle_builder=bundle_builder
+    )
+    assert directory == root / "dist/desktop/win-unpacked"
+    assert [call[0] for call in calls] == ["bundle", "npm_ci", "npm_check", "npm_dist_win"]
+    assert calls[0][1:] == (root / "dist", root / "build", root)
+    assert all(call[2] == root / "desktop" for call in calls[1:])
+    assert not (directory / "stale.txt").exists()
+    assert (root / "dist/keep.txt").exists()
+    for relative in REQUIRED_BUNDLE_FILES:
+        assert (directory / relative).is_file(), relative
+    builders.validate_desktop_directory(directory)
+
+    (directory / "_internal/meters_tool_cli/help/webui.html").touch()
+    with pytest.raises(RuntimeError, match="must not contain"):
+        builders.validate_desktop_directory(directory)
+
+
+def test_desktop_builder_refuses_linked_dist_ancestor(source_repo, tmp_path_factory):
+    # Regression: dist itself is a symlink/junction to outside the source
+    # tree while its children are ordinary directories.  Cleanup must be
+    # refused before anything is deleted, preserving external sentinels.
+    root = source_repo
+    external = tmp_path_factory.mktemp("desktop-linked-dist")
+    for name in ("desktop", "meters-tool"):
+        (external / name).mkdir()
+        (external / name / "sentinel.txt").write_text("keep", encoding="utf-8")
+    link = root / "dist"
+    if sys.platform == "win32":
+        # Junctions do not need the symlink privilege on Windows.
+        subprocess.run(
+            ["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(external)],
+            check=True, capture_output=True,
+        )
+    else:
+        link.symlink_to(external, target_is_directory=True)
+    calls = []
+    try:
+        with pytest.raises(RuntimeError, match="linked"):
+            builders.build_desktop(
+                invoke=lambda *args, **kwargs: calls.append(args),
+                require_windows=False,
+                bundle_builder=lambda *args, **kwargs: calls.append(args),
+            )
+        assert calls == []
+        for name in ("desktop", "meters-tool"):
+            assert (external / name / "sentinel.txt").read_text(
+                encoding="utf-8"
+            ) == "keep"
+    finally:
+        if sys.platform == "win32":
+            link.rmdir()
+        else:
+            link.unlink()
+
+
+def test_desktop_builder_stops_when_npm_step_fails(source_repo):
+    calls = []
+
+    def invoke(name, *args, **kwargs):
+        calls.append(name)
+        raise RuntimeError("npm failed")
+
+    with pytest.raises(RuntimeError, match="npm failed"):
+        builders.build_desktop(
+            invoke=invoke,
+            require_windows=False,
+            bundle_builder=lambda *args, **kwargs: None,
+        )
+    assert calls == ["npm_ci"]
+
+
+def test_release_build_uses_one_snapshot_and_never_overwrites(source_repo):
+    root = source_repo
+    calls = []
+
+    def invoke(name, *args, **kwargs):
+        assert name == "build_distributions"
+        source, destination = args[3], args[5]
+        assert source != root
+        assert (source / "marker.txt").read_text() == "original"
+        calls.append(source)
+        fake_distribution_build(destination)
+        # The Desktop builder must use the same snapshot, not the working tree.
+        (root / "marker.txt").write_text("changed", encoding="utf-8")
+        return ""
+
+    def desktop_builder(source, *, invoke):
+        assert source == calls[0]
+        assert (source / "marker.txt").read_text() == "original"
+        calls.append(source)
+        make_bundle_files(source / "dist/desktop/win-unpacked")
+
+    directory = builders.build_release(
+        root / ".tmp_tests/release",
+        invoke=invoke,
+        require_windows=False,
+        desktop_builder=desktop_builder,
+    )
+    assert len(calls) == 2
+    assert len(verify_assets(directory, "4.0.0")) == 4
+    with pytest.raises(RuntimeError, match="refusing to overwrite"):
+        builders.build_release(
+            root / ".tmp_tests/release",
+            invoke=invoke,
+            require_windows=False,
+            desktop_builder=desktop_builder,
+        )
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("artifact", ["wheel_metadata", "sdist_metadata"])
+@pytest.mark.parametrize("missing, message", [
+    (b"Requires-Dist: Example_Package>=1\n", "dependency metadata"),
+    (b"Provides-Extra: all\n", "extra metadata"),
+    (b'Requires-Dist: Windows_Package; sys_platform == "win32" and extra == "dev"\n',
+     "dependency metadata"),
+])
+def test_distribution_metadata_rejects_missing_declarations(source_repo, artifact, missing, message):
+    destination = source_repo / ".tmp_tests/metadata"
+    destination.mkdir(parents=True)
+    fake_distribution_build(destination)
+    builders.check_distribution_metadata(destination, "4.0.0")
+    fake_distribution_build(destination, **{artifact: DISTRIBUTION_METADATA.replace(missing, b"")})
+    with pytest.raises(RuntimeError, match=message):
+        builders.check_distribution_metadata(destination, "4.0.0")
+
+
+def test_source_version_and_output_guards(source_repo, tmp_path_factory):
+    root = source_repo
+    assert builders.clean_head()
+    assert builders.version_of() == "4.0.0"
+    with pytest.raises(RuntimeError):
+        builders.version_of(requested="9.0.0")
+    (root / "desktop/package-lock.json").write_text(
+        '{"version":"3.0.0","packages":{"":{"version":"3.0.0"}}}', encoding="utf-8"
+    )
+    with pytest.raises(RuntimeError):
+        builders.version_of()
+    with pytest.raises(RuntimeError):
+        builders.clean_head()
+    with pytest.raises(RuntimeError):
+        builders.output_path(root / ".." / "outside")
+    with pytest.raises(RuntimeError):
+        tool.new_run(root / "outside-tmp", "keysight-34461a")
+    link = root / ".tmp_tests"
+    assert builders.output_path(link / "run", link) == link / "run"
+    outside = tmp_path_factory.mktemp("release-outside")
+    if sys.platform == "win32":
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(outside)],
+                       check=True, capture_output=True)
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+    try:
+        with pytest.raises(RuntimeError, match="Linked output paths"):
+            tool.new_run(link / "acceptance", "keysight-34461a")
+        assert not list(outside.iterdir())
+    finally:
+        if sys.platform == "win32":
+            link.rmdir()
+        else:
+            link.unlink()
+
+
+@pytest.mark.parametrize("failure, cli_status, launcher_status", [
+    (None, "passed", "passed"),
+    ("environment", "not_run", "not_run"),
+    ("tests", "not_run", "not_run"),
+    ("wheel", "passed", "passed"),
+    ("cli_version", "failed", "not_run"),
+    ("launcher", "not_run", "failed"),
+    ("manifest", "failed", "passed"),
+    ("worker", "passed", "passed"),
+    ("host", "passed", "passed"),
+])
+def test_acceptance_report_and_staging(source_repo, monkeypatch, failure,
+                                       cli_status, launcher_status):
+    root = source_repo
+    calls = []
+
+    class FakeRunner:
+        def __init__(self, logs=None):
+            self.commands = []
+            self.env = {}
+
+        def __call__(self, name, *args, **kwargs):
+            calls.append(name)
+            self.commands.append({"name": name, "exit_code": 0, "success": True})
+            if name == "uv_environment_check" and failure == "environment":
+                self.commands[-1].update(exit_code=1, success=False)
+                raise RuntimeError("fixture environment not synchronized")
+            if name == "pytest_no_hardware":
+                # The formal gate is fixed: complete suite, no hardware, once.
+                assert args[1:-2] == tool.FULL_TEST_COMMAND
+                assert args[-2] == "--basetemp"
+                assert Path(args[-1]).name == "pytest-no-hardware"
+                if failure == "tests":
+                    self.commands[-1].update(exit_code=1, success=False)
+                    raise RuntimeError("fixture tests failed")
+            if name == "live_cli_plan_only":
+                assert "-PlanOnly" in args and "-SkipPreflight" in args
+            if name == "standalone_cli_version":
+                return "wrong" if failure == "cli_version" else "meters-tool 4.0.0"
+            if name == "launcher_self_test" and failure == "launcher":
+                self.commands[-1].update(exit_code=1, success=False)
+                raise RuntimeError("fixture launcher failed")
+            if name == "standalone_cli_manifest":
+                if failure == "manifest":
+                    return ""
+                return json.dumps({
+                    "event": "tool_manifest", "schema_version": 2, "tool_id": "meters",
+                    "tool_version": "4.0.0", "worker_protocol": {
+                        "compatibility_policy": "v3-only", "schema_versions": [3],
+                    },
+                })
+            if name == "standalone_cli_simulator":
+                Path(args[args.index("--csv") + 1]).write_text("value\n1\n", encoding="utf-8")
+                return json.dumps({"event": "summary", "captured": 1, "errors": 0})
+            return ""
+
+    def fake_build(release_root, version, invoke=None):
+        calls.append("build")
+        directory = release_root / version
+        directory.mkdir(parents=True)
+        fake_distribution_build(directory)
+        bundle = root / ".tmp_tests/built"
+        make_bundle_files(bundle)
+        tool.create_windows_zip(bundle, directory / release_names(version)[0], version)
+        tool.write_checksums(directory, version)
+        return directory
+
+    def install(artifact, work, version, requirements, invoke):
+        if failure == "wheel" and work.name == "wheel":
+            raise RuntimeError("fixture failed")
+        calls.append(work.name)
+
+    monkeypatch.setattr(tool, "resolve_target", lambda target, resource: (
+        target, "34461A", "SIM::34461A",
+    ))
+    monkeypatch.setattr(tool, "Runner", FakeRunner)
+    monkeypatch.setattr(tool, "windows", lambda: None)
+    monkeypatch.setattr(tool, "require_project_python", lambda: None)
+    monkeypatch.setattr(tool, "build_release", fake_build)
+    monkeypatch.setattr(tool, "installed_smoke", install)
+
+    def worker(*args):
+        if failure == "worker":
+            raise RuntimeError("fixture worker failed")
+
+    def host(*args):
+        if failure == "host":
+            raise RuntimeError("fixture host failed")
+
+    monkeypatch.setattr(runtime_smoke, "worker_smoke", worker)
+    monkeypatch.setattr(runtime_smoke, "host_smoke", host)
+    output = root / ".tmp_tests/acceptance"
+    if failure:
+        with pytest.raises(RuntimeError):
+            tool.acceptance(output, "keysight-34461a", None, None)
+    else:
+        tool.acceptance(output, "keysight-34461a", None, None)
+    report_path, = output.glob("*/*/report.json")
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert calls.count("uv_environment_check") == 1
+    assert calls.count("pytest_no_hardware") == (0 if failure == "environment" else 1)
+    assert calls.count("build") == (0 if failure in {"environment", "tests"} else 1)
+    assert report["schema_version"] == 1
+    assert "test_mode" not in report
+    assert "test_evidence" not in report
+    commit = builders.clean_head()
+    destination = root / ".tmp_tests/staged"
+    assert report["standalone_cli_smoke"] == cli_status
+    assert report["launcher_self_test"] == launcher_status
+    if failure:
+        assert report["status"] == "failed"
+        expected_step = {
+            "environment": "required-tools",
+            "tests": "tests",
+            "wheel": "wheel-install",
+        }
+        assert report["failed_step"] == expected_step.get(failure, "release-layout")
+        assert report["pytest"]["status"] == (
+            "NOT RUN" if failure == "environment" else "FAIL" if failure == "tests" else "PASS"
+        )
+        if failure == "environment":
+            assert all(item["status"] == "NOT RUN" for item in report["steps"][2:])
+        if failure in {"worker", "host"}:
+            assert failure.title() in report["error"]
+        assert report["steps"][-1]["status"] == "NOT RUN"
+        with pytest.raises(RuntimeError):
+            tool.stage(output, destination, "4.0.0", commit)
+    else:
+        assert report["status"] == "passed"
+        assert report["pytest"]["status"] == "PASS"
+        assert calls.count("preflight_cli") == calls.count("live_cli_plan_only") == 1
+        assert all(step["status"] == "PASS" for step in report["steps"])
+        assert set(report["artifact_hashes"]) == set(release_names("4.0.0"))
+        tool.stage(output, destination, "4.0.0", commit)
+        tool.verify_accepted(destination, report_path, "4.0.0", commit)
+        with pytest.raises(RuntimeError):
+            tool.verify_accepted(destination, report_path, "4.0.0", "b" * 40)
+        (destination / release_names("4.0.0")[0]).write_bytes(b"replacement")
+        (destination / "checksums.txt").unlink()
+        tool.write_checksums(destination, "4.0.0")
+        with pytest.raises(ValueError):
+            tool.verify_accepted(destination, report_path, "4.0.0", commit)
+
+
+def test_powershell_entries_are_thin_wrappers():
+    entries = {
+        BUILD_WINDOWS_BUNDLE: ("[string]$DistPath", "[string]$WorkRoot",
+                               "[string]$SourceRoot", '"bundle"'),
+        BUILD_DESKTOP: ("[string]$SourceRoot", '"desktop"'),
+        BUILD_RELEASE: ("[string]$Version", "[string]$ReleaseRoot", '"release"'),
+        RELEASE_ACCEPTANCE: ('[string]$Target = "keysight-34461a"', "[string]$Release",
+                             "[string]$Resource", "[string]$OutputRoot", '"acceptance"'),
+    }
+    for path, contracts in entries.items():
+        script = path.read_text(encoding="utf-8-sig")
+        for contract in contracts:
+            assert contract in script, (path, contract)
+        assert "release_tool.py" in script
+        assert "exit $LASTEXITCODE" in script
+        # No second PowerShell build/acceptance implementation remains.
+        for forbidden in ("PyInstaller", "npm", "Compress-Archive", "Expand-Archive",
+                          "Get-FileHash", "build_windows_bundle.ps1",
+                          "build_desktop.ps1", "build_release.ps1"):
+            assert forbidden not in script, (path, forbidden)
     assert RELEASE_ACCEPTANCE.exists()
     assert not OLD_RELEASE_CHECK.exists()
+    assert "TestMode" not in RELEASE_ACCEPTANCE.read_text(encoding="utf-8-sig")
 
 
-def test_release_acceptance_keeps_target_and_package_version_guards():
-    script = release_acceptance_text()
-
-    for contract in (
-        '[string]$Target = "keysight-34461a"',
-        "$resolvedTarget = Resolve-ValidationTarget -Target $Target",
-        "$targetModel = Get-TargetCliModel -ResolvedTarget $resolvedTarget",
-        '$Resource = "SIM::$targetModel"',
-        "Release acceptance requires simulator resource",
-        '$packageName -ne "meters-tool"',
-        "$Release = $packageVersion",
-        "Release $Release does not match package version $packageVersion",
-    ):
-        assert contract in script
-
-
-def test_release_acceptance_checks_tools_lock_and_clean_git_tree():
-    script = release_acceptance_text()
-
-    for contract in (
-        'Get-Command -Name "git"',
-        'Get-Command -Name "uv"',
-        'Get-Command -Name "node"',
-        'Get-Command -Name "npm.cmd"',
-        "Project Python executable not found",
-        '$script:currentStep = "node_version"',
-        '$script:currentStep = "npm_version"',
-        '@("-m", "PyInstaller", "--version")',
-        '@("lock", "--check")',
-        '@("-C", $RepoRoot, "status", "--porcelain")',
-        "Git working tree must be clean before release acceptance.",
-    ):
-        assert contract in script
-
-
-def test_release_acceptance_runs_complete_no_hardware_suite():
-    script = release_acceptance_text()
-
-    assert '$script:currentStep = "pytest_no_hardware"' in script
-    assert '"-m", "pytest", "tests"' in script
-    assert '"--ignore=tests\\cli\\test_cli_wrappers.py"' not in script
-    assert '"--basetemp", (Join-Path $runDir "pytest-no-hardware")' in script
-    assert "pytest_metadata_docs" not in script
-
-
-def test_release_acceptance_isolates_python_process_environment():
-    script = release_acceptance_text()
-    isolation_start = script.index('$env:PYTHONNOUSERSITE = "1"')
-    pytest_start = script.index('$script:currentStep = "pytest_no_hardware"')
-    isolation_block = script[isolation_start:pytest_start]
-
-    assert "SetEnvironmentVariable(" in isolation_block
-    assert "$null" in isolation_block
-    assert "[EnvironmentVariableTarget]::Process" in isolation_block
-    for variable in (
-        "PYTHONPATH",
-        "PYTHONHOME",
-        "VIRTUAL_ENV",
-        "UV_INTERNAL__PYTHONHOME",
-        "UV_PROJECT_ENVIRONMENT",
-    ):
-        assert f'"{variable}"' in isolation_block
-
-
-def test_release_acceptance_builds_release_once_without_direct_distribution_build():
-    script = release_acceptance_text()
-
-    assert script.count("build_release.ps1") == 1
-    assert '@("-m", "build"' not in script
-
-
-def test_release_acceptance_validates_final_artifacts_and_checksums():
-    script = release_acceptance_text()
-    artifact_smoke_start = script.index("function Invoke-ArtifactSmoke")
-    artifact_smoke_end = script.index("\ntry {", artifact_smoke_start)
-    artifact_smoke = script[artifact_smoke_start:artifact_smoke_end]
-
-    for contract in (
-        '"meters-tool-$packageVersion-windows-x64.zip"',
-        '"meters_tool-$packageVersion-py3-none-any.whl"',
-        '"meters_tool-$packageVersion.tar.gz"',
-        '"checksums.txt"',
-        "$releaseEntries.Count -ne $expectedReleaseNames.Count",
-        "$checksumLines.Count -ne $expectedArtifactNames.Count",
-        "Get-FileHash -Algorithm SHA256",
-        "SHA-256 mismatch",
-        'Invoke-ArtifactSmoke -Label "wheel"',
-        'Invoke-ArtifactSmoke -Label "sdist"',
-        "import meters_tool_core, meters_tool_cli, meters_tool_webui",
-        "from importlib.resources import files",
-        "'index.html'",
-        "'styles.css'",
-        "'app.js'",
-        "static_root.joinpath(name).is_file()",
-        "assert not missing_static",
-        "Scripts\\meters-tool.exe",
-        "Scripts\\meters-tool-webui.exe",
-        "Scripts\\meters-tool-webui-launcher.exe",
-        "Path(sys.argv[1]).is_file()",
-        '${Label}_launcher_entry_point',
-    ):
-        assert contract in script
-
-    for contract in (
-        "cli_help_root = files('meters_tool_cli').joinpath('help')",
-        "required_cli_help = ('cli.html', 'cli.zh-TW.html', "
-        "'supported-models.html', 'supported-models.zh-TW.html', 'help.css')",
-        "missing_cli_help = [name for name in required_cli_help "
-        "if not cli_help_root.joinpath(name).is_file()]",
-        "assert not missing_cli_help",
-        "webui_help_root = static_root.joinpath('help')",
-        "required_webui_help = ('webui.html', 'webui.zh-TW.html', "
-        "'supported-models.html', 'supported-models.zh-TW.html', 'help.css')",
-        "missing_webui_help = [name for name in required_webui_help "
-        "if not webui_help_root.joinpath(name).is_file()]",
-        "assert not missing_webui_help",
-    ):
-        assert contract in artifact_smoke
-
-    assert "Meters-Tool-Desktop-$packageVersion-portable.exe" not in script
-    assert "foreach ($artifact in @($windowsBundleZip, $wheel, $sdist))" in script
-
-
-def test_release_acceptance_runs_minimal_standalone_smokes_and_existing_preflight():
-    script = release_acceptance_text()
-
-    for contract in (
-        '$script:currentStep = "standalone_cli_version"',
-        '$script:currentStep = "standalone_cli_help"',
-        '$script:currentStep = "standalone_cli_user_guide"',
-        'scripts\\smoke_cli_user_guide.py',
-        '--language-option=--lang',
-        '$script:currentStep = "standalone_cli_simulator"',
-        '$script:currentStep = "standalone_cli_manifest"',
-        '@("manifest", "--json")',
-        '"tool_manifest"',
-        '"meters"',
-        '"v3-only"',
-        "[int]$standaloneManifest.schema_version -ne 2",
-        "@($standaloneManifest.worker_protocol.schema_versions).Count -ne 1",
-        "[int]@($standaloneManifest.worker_protocol.schema_versions)[0] -ne 3",
-        '"--measurement", "current-dc"',
-        '"--trigger-mode", "immediate"',
-        '"--max-samples", "1"',
-        '"--simulate"',
-        '"--status-format", "jsonl"',
-        'Where-Object { $_.event -eq "summary" }',
-        "Test-CsvRowCount",
-        '$script:currentStep = "launcher_self_test"',
-        '@("--self-test")',
-        ".\\scripts\\preflight-cli.ps1",
-        ".\\scripts\\live-cli-check.ps1",
-        '"-Suite"',
-        '"minimal"',
-        '"-PlanOnly"',
-        '"-SkipPreflight"',
-    ):
-        assert contract in script
-
-
-def test_release_acceptance_report_uses_project_release_semantics():
-    script = release_acceptance_text()
-
-    for contract in (
-        "schema_version = 1",
-        'kind = "release_acceptance"',
-        'name = "Meters Tool Release Acceptance"',
-        'validation_mode = "release_acceptance_no_hardware"',
-        "failed_step = $failedStep",
-        "error = $failureMessage",
-        "final_release_dir = $relativeFinalReleaseDir",
-        "windows_bundle_zip = if ($null -ne $windowsBundleZip)",
-        "desktop_portable_exe = $null",
-        "checksum_validation = $checksumValidation",
-        "standalone_cli_smoke = $standaloneCliSmoke",
-        "launcher_self_test = $launcherSelfTest",
-        "artifacts = $artifactItems",
-        "commands = $commandItems",
-    ):
-        assert contract in script
-
-    assert "cli_exe = if" not in script
-    assert "webui_launcher_exe = if" not in script
-
-
-def test_release_acceptance_extracts_and_validates_unified_windows_bundle():
-    script = release_acceptance_text()
-
-    for contract in (
-        '$script:currentStep = "extract_windows_bundle"',
-        "Expand-Archive",
-        '"meters-tool-$packageVersion"',
-        '"Meters Tool.exe"',
-        '"meters-tool.exe"',
-        '"meters-tool-webui-launcher.exe"',
-        '"meters-tool-webui-host.exe"',
-        '"_internal"',
-        '"resources"',
-        "$bundleRootEntries.Count -ne 1",
-        "exactly one _internal directory",
-        "_internal directory must be at the application root",
-        'Join-Path $extractedBundleDir "resources\\backend"',
-        'Filter "*-portable.exe"',
-    ):
-        assert contract in script
-
-    assert "$expectedBundleEntryNames" not in script
-
-
-def test_release_acceptance_keeps_output_under_tmp_tests():
-    script = release_acceptance_text()
-
-    assert '[string]$OutputRoot = ".tmp_tests\\release_acceptance"' in script
-    assert "Assert-PathUnderRoot" in script
-    assert "Only paths under .tmp_tests are allowed for release output" in script
-
-
-def test_release_acceptance_rechecks_final_working_tree_hygiene():
-    script = release_acceptance_text()
-    plan_only_start = script.index('$script:currentStep = "live_cli_plan_only"')
-    final_head_start = script.index('$script:currentStep = "git_head_final"')
-    final_diff_start = script.index('$script:currentStep = "git_diff_check_final"')
-    final_clean_start = script.index('$script:currentStep = "git_clean_final"')
-    catch_start = script.index("} catch {", final_head_start)
-    final_block = script[final_diff_start:catch_start]
-
-    assert plan_only_start < final_diff_start < final_clean_start < final_head_start
-    assert '@("-C", $RepoRoot, "rev-parse", "HEAD")' in final_block
-    assert script.count('@("-C", $RepoRoot, "rev-parse", "HEAD")') == 2
-    assert "$finalGitHead -cne $gitHead" in final_block
-    assert "Git HEAD changed during release acceptance." in final_block
-    assert '@("-C", $RepoRoot, "diff", "--check")' in final_block
-    assert '@("-C", $RepoRoot, "status", "--porcelain")' in final_block
-    assert script.count('@("-C", $RepoRoot, "status", "--porcelain")') == 2
-    assert "Git working tree must remain clean after release acceptance." in final_block
-
-
-def test_release_build_passes_one_source_snapshot_to_desktop_builder_only():
-    script = BUILD_RELEASE.read_text(encoding="utf-8-sig")
-
-    assert '$sourceRoot = Join-Path $buildRoot "source"' in script
-    assert script.count("-SourceRoot $sourceRoot") == 1
-    desktop_invocation = next(
-        line for line in script.splitlines() if "build_desktop.ps1" in line
+@pytest.mark.windows_powershell
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell required")
+def test_powershell_entry_rejects_non_simulator():
+    assert shutil.which("powershell.exe")
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+         "-File", str(RELEASE_ACCEPTANCE), "-Resource", "USB::FAKE"],
+        cwd=REPO_ROOT, capture_output=True, text=True, timeout=60,
     )
-    assert "-SourceRoot $sourceRoot" in desktop_invocation
-    assert "build_windows_bundle.ps1" not in script
-    assert r'Join-Path $sourceRoot "dist\desktop\win-unpacked"' in script
-    assert r'Join-Path $sourceRoot "desktop\package.json"' in script
-    assert "Desktop package version" in script
-    assert "does not match release version" in script
-    assert "build_cli_exe.ps1" not in script
-    assert "build_webui_exe.ps1" not in script
+    assert result.returncode != 0
+    assert "matching simulator resource" in result.stdout + result.stderr
 
 
-def test_windows_bundle_builder_and_spec_define_shared_onedir_contract():
-    builder = BUILD_WINDOWS_BUNDLE.read_text(encoding="utf-8-sig")
+def test_windows_bundle_spec_defines_shared_onedir_contract():
     spec = WINDOWS_SPEC.read_text(encoding="utf-8-sig")
 
     assert BUILD_WINDOWS_BUNDLE.exists()
     assert WINDOWS_SPEC.exists()
     assert not OLD_CLI_BUILDER.exists()
     assert not OLD_WEBUI_BUILDER.exists()
-
-    for contract in (
-        "[string]$SourceRoot",
-        "$sourceRootFull = $repoFull",
-        "SourceRoot directory not found",
-        "SourceRoot must stay under the repository",
-        "DistPath must stay under the repository",
-        "WorkRoot must stay under the repository",
-        "meters-tool-windows.spec",
-        "--source-root $sourceRootFull",
-        '$sourcePath = Join-Path $sourceRootFull "src"',
-        "$env:PYTHONPATH = $sourcePath",
-        "$env:PYTHONPATH = $previousPythonPath",
-    ):
-        assert contract in builder
 
     assert spec.count("Analysis(") == 3
     assert spec.count("PYZ(") == 3
@@ -358,39 +587,11 @@ def test_windows_bundle_builder_and_spec_define_shared_onedir_contract():
         assert entry in collect
 
 
-def test_release_build_creates_zip_and_hashes_expected_artifact_set():
-    script = BUILD_RELEASE.read_text(encoding="utf-8-sig")
-
-    for contract in (
-        '"meters-tool-$Version-windows-x64.zip"',
-        '"meters_tool-$Version-py3-none-any.whl"',
-        '"meters_tool-$Version.tar.gz"',
-        "Compress-Archive",
-        '$versionedBundleDir = Join-Path $archiveRoot "meters-tool-$Version"',
-        "$releaseEntries.Count -ne $expectedArtifactNames.Count",
-        "foreach ($artifactName in ($expectedArtifactNames | Sort-Object))",
-    ):
-        assert contract in script
-
-    assert "Meters-Tool-Desktop-$Version-portable.exe" not in script
-
-
-def test_desktop_build_assembles_shared_onedir_into_electron_directory():
-    script = BUILD_DESKTOP.read_text(encoding="utf-8-sig")
+def test_desktop_package_and_shell_contracts():
     main = DESKTOP_MAIN.read_text(encoding="utf-8-sig")
     package = DESKTOP_PACKAGE.read_text(encoding="utf-8-sig")
 
-    assert "[string]$SourceRoot" in script
     assert not BUILD_DESKTOP_BACKEND.exists()
-    assert "build_windows_bundle.ps1" in script
-    assert "-SourceRoot $sourceRootFull" in script
-    assert '"win-unpacked"' in script
-    assert '"meters-tool-webui-host.exe"' in script
-    assert '"resources\\backend"' in script
-    assert "exactly one _internal directory" in script
-    assert "desktop-backend-dist" not in script
-    assert "pyinstaller-desktop-backend" not in script
-
     assert 'path.dirname(process.execPath), "meters-tool-webui-host.exe"' in main
     assert "process.resourcesPath" not in main
     assert '"dist:win": "electron-builder --dir --win --x64"' in package
@@ -451,23 +652,17 @@ def test_python_windows_matrix_does_not_build_desktop_or_release():
     assert "build_release.ps1" not in windows_matrix
 
 
-def test_desktop_build_validates_help_artifact_layout():
-    script = BUILD_DESKTOP.read_text(encoding="utf-8-sig")
-
-    assert 'Join-Path $DesktopDirectory "_internal\\meters_tool_cli\\help"' in script
-    assert 'Join-Path $DesktopDirectory "_internal\\meters_tool_webui\\static\\help"' in script
-    for name in ("cli.html", "cli.zh-TW.html"):
-        assert name in script
-    for name in ("webui.html", "webui.zh-TW.html"):
-        assert name in script
-    for name in ("supported-models.html", "supported-models.zh-TW.html", "help.css"):
-        assert name in script
-    for fragment in (
-        'Join-Path $cliHelpDirectory "webui.html"',
-        'Join-Path $cliHelpDirectory "webui.zh-TW.html"',
-        'Join-Path $webuiHelpDirectory "cli.html"',
-        'Join-Path $webuiHelpDirectory "cli.zh-TW.html"',
-    ):
-        assert fragment in script
-    assert 'Join-Path $DesktopDirectory "meters_tool_cli\\help"' in script
-    assert 'Join-Path $DesktopDirectory "meters_tool_webui\\static\\help"' in script
+def test_manual_workflow_hands_off_only_accepted_artifacts():
+    workflow = BUILD_WORKFLOW.read_text(encoding="utf-8")
+    # Ordinary modes keep their entry points; acceptance staging and the
+    # Draft download check go through the shared Python release tool.
+    for mode in ("bundle", "desktop", "release", "release-acceptance"):
+        assert f"- {mode}" in workflow
+    assert "release_tool.py stage" in workflow
+    assert "release_tool.py verify-assets" in workflow
+    assert "test_mode" not in workflow
+    assert "actions: read" not in workflow
+    draft = workflow.split("  draft-release:", 1)[1]
+    assert "inputs.build_mode == 'release-acceptance'" in draft
+    assert "github.ref == 'refs/heads/main'" in draft
+    assert "--draft" in draft

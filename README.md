@@ -213,7 +213,11 @@ dist\meters_tool-<version>-py3-none-any.whl
 dist\meters_tool-<version>.tar.gz
 ```
 
-Windows `dev` dependencies include PyInstaller. Build the shared onedir CLI, WebUI
+Windows `dev` dependencies include PyInstaller. The four PowerShell scripts in
+this section are thin entry points; the shared Python release tooling in
+`scripts/release_tool.py` and `scripts/release_builders.py` performs the bundle,
+Desktop, release, and formal acceptance work, so ordinary builds and formal
+acceptance use the same builders. Build the shared onedir CLI, WebUI
 Launcher, and private Desktop host:
 
 ```powershell
@@ -279,10 +283,18 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\release-accept
 ```
 
 Without `-Release`, the version comes from `pyproject.toml`. On the unchanged commit,
-acceptance runs the full no-hardware suite (including wrappers), one release build,
-wheel/sdist/Windows ZIP and SHA-256 checks, clean-install, CLI/Launcher smoke, preflight,
-and PlanOnly. It prints the passing artifact path but does not publish a release or
-automatically perform Electron GUI smoke or live-instrument testing. Its final
+acceptance always runs the complete no-hardware suite once, in order (including
+wrappers; hardware-marked tests excluded), then one release build,
+wheel/sdist/Windows ZIP layout, metadata, license and SHA-256 checks, separate
+clean wheel/sdist installs with locked dependencies, packaged CLI/Launcher/
+Worker/Host smoke, preflight, and PlanOnly. It never reuses test results from an
+earlier run, never overwrites an existing version directory, and hands off only
+the original artifacts built and verified by that same run. It prints the passing
+artifact path but does not publish a release or
+automatically perform Electron GUI smoke or live-instrument testing. Ordinary
+bundle/Desktop/release builds do not run the full suite and are not formal
+acceptance; a Draft Release remains an explicitly requested, main-only manual
+workflow option after a passing acceptance. Its final
 `live-cli-check.ps1 -Suite minimal -PlanOnly -SkipPreflight` only generates plans and
 never opens VISA. See [Testing Guidelines](docs/testing-guidelines.md) and
 [Contributing](docs/CONTRIBUTING.md).
@@ -307,7 +319,7 @@ Run focused component tests during development:
 Run Ruff:
 
 ```powershell
-.\.venv\Scripts\python.exe -m ruff check src tests
+.\.venv\Scripts\python.exe -m ruff check src tests scripts/release_tool.py scripts/release_builders.py scripts/release_artifacts.py scripts/desktop_bundle_smoke.py
 ```
 
 Run the daily fast no-hardware suite:
