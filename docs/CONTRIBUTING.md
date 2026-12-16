@@ -92,7 +92,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
 Where an optional backend is in scope, pass `-VisaLibrary "@py"`; the wrapper
 records the selected backend in its report.
 
-#### Artifact retention
+### Artifact retention
 
 **Never publish `private/`.** Debug runs keep full local raw evidence under
 `private/`; only the sanitized `shareable/` artifacts are for sharing.

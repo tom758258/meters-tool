@@ -213,7 +213,7 @@ runtime schemas.
 
 | Contract | Protected examples |
 | --- | --- |
-| Endpoint paths | `/api/capabilities`, `/api/resources`, `/api/runs`, `/api/plan`, `/api/diagnostics/error-queue`, `/api/runs/current`, `/api/runs/current/events`, `/api/runs/current/command`, `/api/runs/current/stop`, `/api/runs/current/open-csv`, `/api/csv/select-folder`, `/help/` and the `/help` mount |
+| Endpoint paths | `/api/capabilities`, `/api/resources`, `/api/runs`, `/api/plan`, `/api/diagnostics/error-queue`, `/api/runs/current`, `/api/runs/current/events`, `/api/runs/current/command`, `/api/runs/current/stop`, `/api/runs/current/open-csv`, `/api/csv/select-folder`, `/help/` and the `/help` mount, `/static` mount |
 | HTTP contract | Methods, status behavior, media types, and validation envelopes |
 | API fields | All request and response field names, including command envelope fields |
 | SSE contract | Event name `run-status`, event IDs, data shape, and keepalive behavior |
@@ -357,7 +357,7 @@ IDs, `name`, `value`, and `data-*` attributes are not translation prose.
 | `index.html` | Trend section | `Trend`; `Scale mode`; `Auto deviation`; `Auto absolute`; `Manual span`; `Range step` | heading/labels/options | `translate` | `live_data.trend`, `live_data.scale_mode`, `live_data.scale.*` |
 | `index.html` | Trend help | `Range step disabled because Auto range is on.`; `0.01`; `Live sample value trend`; `Waiting for samples` | help/placeholder/ARIA/empty state | text `translate`; numeric placeholder `machine_value` | `live_data.range_step_auto_range`, `accessibility.live_sample_trend`, `live_data.waiting_samples` |
 | `index.html` | Statistics | `Statistics`; `Live sample statistics`; `Min`; `Average`; `Max`; `Span`; `Std dev`; `Sample` | heading/ARIA/labels | `translate` | `live_data.statistics`, `accessibility.live_sample_statistics`, `live_data.stat.*` |
-| `index.html` | Recent table | `Recent samples`; `Recent live samples`; `Seq`; `Time UTC+8`; `Value`; `Unit`; `Trigger`; `Status`; `Details`; `No samples captured` | heading/ARIA/columns/empty state | `translate_with_canonical_token` where technical | `live_data.recent_samples`, `accessibility.recent_live_samples`, `live_data.column.*` |
+| `index.html` | Recent table | `Recent samples`; `Recent live samples`; `Seq`; `Time UTC+8`; `Value`; `Unit`; `Trigger`; `Status`; `Details`; `No samples captured` | heading/ARIA/columns/empty state | `translate_with_canonical_token` where technical | `live_data.recent_samples`, `accessibility.recent_live_samples`, `live_data.column_*` |
 | `index.html` | Sample details | `Sample details`; `No sample selected`; `Close sample details`; visible `X` | label/state/ARIA | `translate` (`X` remains glyph) | `live_data.sample_details`, `live_data.no_sample_selected`, `accessibility.close_sample_details` |
 | `index.html` | Status panel | `Status`; `Show Details`; `Status log` | heading/button/ARIA | `translate` | `status.heading`, `status.show_details`, `accessibility.status_log` |
 | `index.html` | Dry-run result | `Dry-run plan`; completion status and raw Core plan JSON | heading/status/raw machine data | heading/status `translate`; plan JSON `preserve_raw` | `execution.plan_result`, `execution.plan_completed` |
@@ -493,7 +493,7 @@ form.
 | `web_ui.py` | Resource scan | `live` / `stale` status and Core `verify_resource()` detail | API machine status/raw diagnostic | status `machine_value`; detail `preserve_raw` | display wrapper under `resource.*` |
 | `web_ui.py` | Run admission | `a run is already active`; `resource is required`; request/model-mode JSON-object errors | API errors | preserve existing raw diagnostic; browser may translate known wrapper | `error.run_active`, `error.resource_required`, `error.request_json_object`, `error.model_mode_unsupported` |
 | `web_ui.py` | Field validation | `hw_trigger_slope ...`; `vm_comp_slope ...`; `auto_zero ...`; `dcv_input_impedance ...` | API/Core-bound validation | `preserve_raw` including field/canonical values | optional `validation.*` browser wrappers |
-| `web_ui.py` | Command admission | `no active run`; `run is not ready`; command validation messages; `queue_full`; `rate_limited` | command envelope text/reasons | fields/reasons `machine_value`; message `preserve_raw` | optional `error.command.*` |
+| `web_ui.py` | Command admission | `no active run`; `run is not ready`; command validation messages; `queue_full`; `rate_limited` | command envelope text/reasons | fields/reasons `machine_value`; message `preserve_raw` | optional `error.command_*` |
 | `web_ui.py` | Run statuses | `starting`; `ready`; `software trigger queued`; `stop requested`; `recording stopped`; `idle`; state values | raw status/state | `machine_value` for logic; known display translation later | `status.*` |
 | `web_ui.py` | CSV open | `run is still active`; `no completed CSV available`; `CSV file not found` | API errors | `preserve_raw`; browser wrapper may translate | `error.csv_run_active`, `error.csv_unavailable`, `error.csv_not_found` |
 | `web_ui.py` | CSV selection | `folder selection unavailable`; `folder selection dialog is unavailable`; Tk native dialog (no PowerShell); dialog title `Select CSV output folder` | API/backend dialog | API diagnostic `preserve_raw`; native dialog text outside browser presentation | `error.csv_folder_selector_unavailable` / `out_of_scope` dialog |

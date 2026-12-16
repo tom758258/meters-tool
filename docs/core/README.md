@@ -161,9 +161,12 @@ modules provide the main public areas behind that boundary:
 
 These modules explain ownership; downstream adapters should still prefer the
 documented package-root imports rather than relying on implementation-only
-helpers inside submodules. The one adapter-facing submodule exception is
+helpers inside submodules. One documented adapter-facing entry point outside
+the package root is
 `meters_tool_core.start_resolution.resolve_start_profile`, which the CLI and
-WebUI import directly; it is not a package-root export.
+WebUI import directly; it is not a package-root export. (Adapters also import
+other Core submodules internally; those imports are implementation details,
+not public API.)
 
 Do not present internal helpers, test hooks, or compatibility aliases as public
 API. The exact package-root export list is defined by

@@ -472,7 +472,7 @@ POST /api/runs/current/stop
 1. 等待工作器。
 2. 釋放儀器回本機。
 3. 關閉儀器/工作階段資源。
-4. 清除釋放。
+4. 清理釋放。
 5. 停止 HTTP/控制面路徑。
 
 當主控台伺服器收到離開訊號時，會先要求 manager 關閉，再允許 Uvicorn
@@ -618,6 +618,7 @@ POST /api/runs/current/open-csv
 - `POST /api/csv/select-folder`：開啟本機資料夾選擇器，並為現有的 CSV 輸入欄位傳回帶有時間戳記的 CSV 路徑。
 - `POST /api/diagnostics/error-queue`：讀取 SCPI 錯誤佇列（見[診斷](#診斷)）。
 - `GET /help/` 與 `/help` 靜態掛載：提供隨附的離線說明。
+- `/static` 靜態掛載：提供隨附的前端資產（HTML/CSS/JavaScript）。
 
 請勿重新命名、移除或修改這些端點，否則必須同時更新前端程式碼、測試與文件。
 

@@ -62,10 +62,12 @@ from meters_tool_core import (
 These names are the public package-root boundary covered by
 `tests/core/test_core_public_api.py`. Implementation submodules remain
 importable for internal maintenance and tests, and adapters should not depend
-on private helpers or test hooks. The one adapter-facing submodule exception
-is `meters_tool_core.start_resolution.resolve_start_profile`, which the CLI
-and WebUI adapters import directly to resolve the start profile once; it is
-not a package-root export.
+on private helpers or test hooks. One documented adapter-facing entry point
+outside the package root is
+`meters_tool_core.start_resolution.resolve_start_profile`, which the CLI and
+WebUI adapters import directly to resolve the start profile once; it is not a
+package-root export. (Adapters also import other Core submodules internally;
+those imports are implementation details, not public API.)
 
 Do not treat these internal names as public root API:
 `SoftwareTriggerControlPlane`, `StartRunnerDependencies`, `StartRunControls`,
@@ -97,7 +99,7 @@ Before constructing `StartRequest`, adapters should:
   payloads, wrapper compatibility fields, and other adapter schema outside
   Core.
 
-#### CSV output fields
+### CSV output fields
 
 `csv_format` defaults to `data` (timestamp, value, unit), while `full`
 preserves the former 10-column CSV schema. `csv_time_columns` optionally
@@ -207,7 +209,7 @@ validate_start_workflow_support(request, trigger_mode, profile)
 warnings = generate_buffer_overflow_warnings(request, trigger_mode, profile)
 ```
 
-#### Model meaning
+### Model meaning
 
 The model field has mode-specific meaning:
 
@@ -222,7 +224,7 @@ The model field has mode-specific meaning:
   final gate use the resolved profile and remain the final gate for CLI,
   WebUI backend, and direct Core/API submissions.
 
-#### Profile resolution
+### Profile resolution
 
 CLI/WebUI adapters should resolve the start profile once and reuse it for
 validation, warnings, planning, and runtime. For live starts, omitted
@@ -260,7 +262,7 @@ surface capabilities for user convenience, but direct adapter calls must still
 delegate unsupported combinations to Core validation instead of trusting UI or
 CLI affordances.
 
-#### Custom acquisition outcomes
+### Custom acquisition outcomes
 
 For Custom acquisition, set `sample_count` and either a finite `trigger_count`
 or `trigger_count_infinite=True`. Infinity also requires
@@ -292,7 +294,7 @@ cannot establish `data_integrity="no_loss_detected"`. Release-to-local, close,
 cleanup release, and control-server shutdown remain outside this budget and
 keep their existing order.
 
-#### Support gate
+### Support gate
 
 `validate_start_workflow_support()` is the Core-owned live support policy gate
 for `start-trigger-record`. Call it after profile-specific request validation

@@ -102,7 +102,7 @@ Frequency 與 Period 刻意採用不同的 Timeout 設定行為。Frequency 支�
 | `meters_tool_core.runner` | 透過 `run_start_session()` 進行最終執行階段協調 |
 | `meters_tool_core.start_resolution` | CLI 與 WebUI 配接器使用的 start-profile 解析（`resolve_start_profile()`） |
 
-這些模組用來說明權責；下游配接器仍應優先使用文件定義的 package-root import，不應依賴 submodule 中只供實作使用的 helper。唯一的配接器 submodule 例外是 `meters_tool_core.start_resolution.resolve_start_profile`，由 CLI 與 WebUI 直接 import；它不是 package-root export。
+這些模組用來說明權責；下游配接器仍應優先使用文件定義的 package-root import，不應依賴 submodule 中只供實作使用的 helper。文件定義的配接器入口中，位於 package root 之外的是 `meters_tool_core.start_resolution.resolve_start_profile`，由 CLI 與 WebUI 直接 import；它不是 package-root export。（配接器內部也會 import 其他 Core submodule，那些屬實作細節，不是公開 API。）
 
 不得將內部 helper、測試 hook 或相容 alias 描述為公開 API。確切的 package-root export 清單由 `src/meters_tool_core/__init__.py` 定義，並記錄於 [Core 整合](integration.md#public-imports)。
 

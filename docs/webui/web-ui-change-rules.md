@@ -153,6 +153,7 @@ Do not rename, remove, or repurpose these endpoints:
 - `POST /api/csv/select-folder`
 - `POST /api/diagnostics/error-queue`
 - `GET /help/` and the `/help` static mount (bundled offline Help)
+- `/static` static mount (bundled frontend assets)
 
 Do not change request payload names in `app.js` unless the backend and tests
 are intentionally changed by a separate approved backend task.
@@ -297,7 +298,7 @@ values are not submitted from inactive modes.
 
 The UI may look different, but these behaviors must remain true:
 
-#### Device, model, and backend
+### Device, model, and backend
 
 - In `Real` mode, Start refuses to run until a VISA resource is entered or
   selected. Simulate and Dry-run instead require an explicit supported model
@@ -332,7 +333,7 @@ The UI may look different, but these behaviors must remain true:
 - Do not infer LAN/TCPIP or pyvisa-py `@py` support from USB/system-VISA
   support. Exact model/transport/backend support remains defined by Core and
   the canonical support matrix in `docs/core/supported-models.md`.
-#### Measurement
+### Measurement
 
 - Range choices are populated from the selected measurement definition.
 - NPLC choices are populated from the selected measurement definition.
@@ -344,7 +345,7 @@ The UI may look different, but these behaviors must remain true:
   Frequency also shows Timeout. Period and other measurements hide and disable
   Timeout.
 - Current measurements show current terminal where supported.
-#### Trigger
+### Trigger
 
 - Non-custom trigger modes show `max_samples`.
 - `software` mode shows `timer_interval_s` only when Timer trigger is checked.
@@ -360,7 +361,7 @@ The UI may look different, but these behaviors must remain true:
   `software` without Timer trigger, and `software-custom`.
 - Stop calls `POST /api/runs/current/stop`.
 
-#### CSV
+### CSV
 
 - The default-checked CSV output control sends `csv_enabled`. Clearing it
   disables the CSV path, Select, format and time controls without clearing their
@@ -370,7 +371,7 @@ The UI may look different, but these behaviors must remain true:
   current or latest completed CSV path, not a frontend-supplied path.
 - Select CSV folder calls `POST /api/csv/select-folder` and fills the existing
   CSV input with the returned timestamped path when a folder is selected.
-#### Live data and Status
+### Live data and Status
 
 - Live data and status updates are driven by Server-Sent Events (SSE) via
   `GET /api/runs/current/events` as the primary mechanism, falling back to
@@ -387,7 +388,7 @@ The UI may look different, but these behaviors must remain true:
   instrument or read the CSV to update the live view.
 - A stopped run keeps its Live data sample window until the next Start creates
   a fresh run.
-#### Labels and omitted controls
+### Labels and omitted controls
 
 - Blankable input and textarea labels may show `(Optional)`. Do not mark fields
   optional if they are required in the current mode, such as VISA resource,

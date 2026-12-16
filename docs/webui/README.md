@@ -822,6 +822,8 @@ The browser-facing API surface is:
 - `POST /api/diagnostics/error-queue`: reads the SCPI error queue (see
   [Diagnostics](#diagnostics)).
 - `GET /help/` and the `/help` static mount: serve the bundled offline Help.
+- `/static` static mount: serves the bundled frontend assets
+  (HTML/CSS/JavaScript).
 
 Do not rename, remove, or repurpose these endpoints without updating frontend
 code, tests, and documentation together.
