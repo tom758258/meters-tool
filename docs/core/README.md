@@ -110,11 +110,13 @@ be Product-open together. Live evaluation is based on all of the following:
 1. the detected model profile;
 2. the exact transport and VISA backend scope;
 3. the normalized measurement feature;
-4. the effective trigger-mode feature.
+4. the effective trigger-mode feature;
+5. the Custom acquisition feature, when infinite count or overflow handling
+   (monitor or stop-on-overflow) is requested.
 
 Support for one connection scope does not open another scope. For example,
-USB/system-VISA support does not automatically open LAN/system-VISA or
-LAN/pyvisa-py.
+USB/system-VISA support does not automatically open TCPIP/system-VISA or
+TCPIP/PyVISA-py.
 
 Core is the final support and safety gate for adapters and direct callers.
 `run_start_session()` repeats the final request-validation and support-policy
@@ -155,16 +157,18 @@ modules provide the main public areas behind that boundary:
 | `meters_tool_core.support_policy` | Exact live-support lookup, feature requirements, metadata validation, and enforcing policy gates |
 | `meters_tool_core.session` | Runtime events, results, control-plane interfaces, and stop control |
 | `meters_tool_core.runner` | Final runtime orchestration through `run_start_session()` |
+| `meters_tool_core.start_resolution` | Start-profile resolution (`resolve_start_profile()`) used by the CLI and WebUI adapters |
 
 These modules explain ownership; downstream adapters should still prefer the
 documented package-root imports rather than relying on implementation-only
-helpers inside submodules.
+helpers inside submodules. The one adapter-facing submodule exception is
+`meters_tool_core.start_resolution.resolve_start_profile`, which the CLI and
+WebUI import directly; it is not a package-root export.
 
 Do not present internal helpers, test hooks, or compatibility aliases as public
 API. The exact package-root export list is defined by
 `src/meters_tool_core/__init__.py` and documented in
 [Core Integration](integration.md#public-imports).
-
 
 ## Validation
 

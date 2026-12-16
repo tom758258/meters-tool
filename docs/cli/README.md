@@ -22,7 +22,8 @@
 - [Meters Orchestrator Workflows](../contracts/meters-orchestrator-workflows.md) - Meters subprocess examples for agents and automation.
 - [Meters Worker Contract](../contracts/meters-worker-contract.md) - Meters worker control plane, JSONL, and artifact contract for agents and orchestrators.
 
-CLI-first Python logger for supported digital multimeters, covering DC/AC
+CLI-first Python logger for supported digital multimeters (the running
+acquisition process is called the worker below), covering DC/AC
 current, DC/AC voltage, DCV ratio, frequency, period, and 2-wire or 4-wire
 resistance measurements over VISA.
 By default, it records one CSV row per captured sample and supports software,
@@ -30,13 +31,21 @@ external hardware, immediate, and custom/buffered trigger workflows. CSV can
 be disabled with `--no-csv`. Software timer capture is enabled with
 `--timer-interval-s` as part of software mode.
 
+Terminology: "live" means a real instrument is connected, the running
+acquisition process is the worker, and the `*-custom` modes are the buffered
+acquisition modes.
+
 For normal operator workflows, start with the [CLI User Guide](USER_GUIDE.md).
 This README keeps the detailed command reference, JSON/JSONL contracts, examples,
 and CLI-specific behavior in one place.
 
 ## Bundled User Guide
 
-Open the bundled offline CLI User Guide in the default browser:
+Open the bundled offline CLI User Guide in the default browser. The bare
+`meters-tool` form below assumes an installed environment where the console
+script is on `PATH`; in a source checkout use
+`.\.venv\Scripts\meters-tool.exe`, and in the extracted release folder use
+`.\meters-tool.exe`:
 
 ```powershell
 meters-tool user-guide
@@ -81,7 +90,8 @@ Implemented:
 - Immediate capture mode.
 - Bounded runs with `--max-samples`.
 - Graceful stop through HTTP, Ctrl+C, Ctrl+Break, or `q`.
-- Software trigger metadata persisted to CSV as `trigger_metadata`.
+- Software trigger metadata persisted to full CSV (`--csv-format full`) as
+  `trigger_metadata`, and present in JSONL `sample` events.
 - UTC+8 timestamped CSV output by default, with explicit opt-out through
   `--no-csv`.
 - Manual SCPI Error Queue diagnostics with `read-errors` on supported live
@@ -95,7 +105,7 @@ Implemented:
   DCV input impedance, Auto Zero including `once`, NPLC, AC bandwidth/filter,
   Frequency/Period gate time, Frequency timeout, current terminal selection, hardware
   trigger delay, hardware trigger slope, and VM Comp slope.
-- Immediate CSV flush after every captured sample.
+- When CSV is enabled, immediate CSV flush after every captured sample.
 
 Important limitations:
 
@@ -114,11 +124,11 @@ Important limitations:
 - Live product support is feature-aware and exact-scope; see [Supported Models](../core/supported-models.md) for the exact model, transport, and feature support matrix. Missing feature metadata fails closed rather than inheriting support from another scope.
 - The 34460A has a lower maximum reading rate than the 34461A, but the CLI does
   not actively control high-speed reading rate in this release.
-- AC, Frequency, and Period modes expose the 34461A `3`, `20`, and `200` Hz
-  bandwidth/filter settings through
-  `--ac-bandwidth-hz`. Before production use, run a low-risk live-resource
-  smoke test with an operator-provided VISA resource and compare the CLI row to
-  the 34461A front-panel reading.
+- AC, Frequency, and Period modes expose the supported models' `3`, `20`, and
+  `200` Hz bandwidth/filter settings through `--ac-bandwidth-hz` (both 34460A
+  and 34461A profiles provide them). Before production use, run a low-risk
+  live-resource smoke test with an operator-provided VISA resource and compare
+  the CLI row to the connected model's front-panel reading.
 - `--nplc` and `--auto-zero` are DC/resistance controls. AC current, AC
   voltage, Frequency, and Period accept only the neutral default `--nplc 1.0`;
   any other NPLC value is rejected because these modes do not write NPLC SCPI.
@@ -261,6 +271,8 @@ Build scripts:
 | Script | Purpose |
 | --- | --- |
 | `scripts\build_windows_bundle.ps1` | Build the shared Windows onedir CLI, WebUI Launcher, and private Desktop host bundle. |
+| `scripts\build_desktop.ps1` | Build the shared Windows onedir bundle plus the Electron Desktop directory. |
+| `scripts\release-acceptance.ps1` | Run the formal no-hardware Release Acceptance checks (full suite, release build, artifact and packaged smoke checks) on a clean, committed tree; maintainer-run before a formal release, not part of an ordinary build. |
 | `scripts\build_release.ps1` | Assemble the Windows bundle ZIP, wheel, sdist, and checksums. |
 
 ## CLI Validation Scripts
@@ -308,7 +320,18 @@ keysight-34460a
 Preflight artifacts default to `.tmp_tests\cli_preflight`. A custom
 `-OutputRoot` may be supplied, but it must remain under `.tmp_tests`.
 
-Both validation wrappers accept `-DebugArtifacts`. By default, ordinary command stdout/stderr is parsed in memory, only files needed for validation are written temporarily, and each validation run retains only redacted `shareable/report.json` and `shareable/summary.md`. `preflight-cli.ps1 -Target all` retains these two reports separately for each model. `-DebugArtifacts` retains the original detailed local artifacts. If shareable report creation fails, the run fails closed and retains only a redacted `private/error-summary.md`. The release-acceptance workflow and hardware safety behavior are unchanged.
+Both validation wrappers accept `-DebugArtifacts`:
+
+- By default, ordinary command stdout/stderr is parsed in memory, only files
+  needed for validation are written temporarily, and each validation run
+  retains only redacted `shareable/report.json` and `shareable/summary.md`.
+  `preflight-cli.ps1 -Target all` retains these two reports separately for
+  each model.
+- `-DebugArtifacts` retains the original detailed local artifacts instead.
+- If shareable report creation fails, the run fails closed and retains only a
+  redacted `private/error-summary.md`.
+
+The release-acceptance workflow and hardware safety behavior are unchanged.
 
 Preflight does not require a physical instrument. It exercises CLI dry-run and
 simulator paths, software-trigger client dry-runs, `list-resources` dry-run
@@ -341,7 +364,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\live-cli-check
 ```
 
 `-PlanOnly` generates and validates the suite's CLI dry-run plans without
-opening the VISA resource. An explicit `-Resource` is still required so the
+opening the VISA resource. Plan-only is the validation wrapper's name for
+this preview; the underlying CLI preview is `--dry-run`. An explicit `-Resource` is still required so the
 planned command and artifacts represent the intended connection. Preflight
 still runs by default in plan-only mode.
 
@@ -361,7 +385,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\live-cli-check
 `-SkipPreflight` is intentionally rejected for a real live run.
 
 Before starting real live validation, ensure that no other Meters CLI, WebUI,
-logger, test process, or external VISA application is actively using the same
+worker, test process, or external VISA application is actively using the same
 physical instrument. Independent concurrent clients can interfere with SCPI
 command/response ordering or instrument state. This is an operator prerequisite;
 Meters Tool does not enforce it with an automatic lock.
@@ -396,6 +420,8 @@ Supported parameters:
   name is rejected; it has no compatibility alias.
 - `-PlanOnly`: validate and write dry-run plans without opening VISA.
 - `-SkipPreflight`: skip the separate preflight only in `-PlanOnly` mode.
+- `-DebugArtifacts`: retain the original detailed local artifacts instead of
+  only the redacted shareable reports.
 
 Suite coverage matrix (case counts are shown as 34460A / 34461A):
 
@@ -462,14 +488,16 @@ messages without treating them as proof that instrument close succeeded.
 
 ##### Deadlines and failure handling
 
-Active has a 15-second deadline. The run watchdog is 45 seconds, or 60 seconds
-for simple external acquisition. HTTP clients use a 1-second request timeout and
-a 5-second process deadline. On a failure or deadline, the harness requests HTTP
-Stop, allows a 10-second grace period, and may terminate the worker if necessary.
-Output draining is also bounded. Forced termination always fails and marks
-cleanup unconfirmed; subsequent cases stop and the operator must check the
-instrument before continuing. Missing triggers, terminal events or cleanup
-evidence cannot pass.
+- Active has a 15-second deadline.
+- The run watchdog is 45 seconds, or 60 seconds for simple external
+  acquisition.
+- HTTP clients use a 1-second request timeout and a 5-second process deadline.
+- On a failure or deadline, the harness requests HTTP Stop, allows a 10-second
+  grace period, and may terminate the worker if necessary. Output draining is
+  also bounded.
+- Forced termination always fails and marks cleanup unconfirmed; subsequent
+  cases stop and the operator must check the instrument before continuing.
+- Missing triggers, terminal events or cleanup evidence cannot pass.
 
 ##### Excluded and unverified observations
 
@@ -546,7 +574,8 @@ For a guided operator path with common setting explanations, use the
 4. Send triggers, wait for external trigger edges, or use immediate mode.
 5. Stop with `stop`, Ctrl+C, Ctrl+Break, `q`, or `--max-samples`.
 6. Inspect the default CSV output, or consume JSONL `sample` events when using
-   `--no-csv`.
+   `--no-csv --status-format jsonl` (or `--json`); `--no-csv` alone does not
+   enable JSONL.
 
 ### 34460A Profile Examples
 
@@ -632,11 +661,12 @@ The module form remains an explicit development/fallback alternative:
 | `manifest` | Print the static tool manifest with tool identity and worker protocol compatibility without instrument or runtime I/O. | Let orchestrators introspect `tool_id`, `tool_version`, and supported worker schema versions before launching a worker. |
 | `list-resources` | Print VISA resources discovered by PyVISA. | Find the USB or LAN resource string. Add `--verify` to query `*IDN?`; add `--live-only` to hide stale cached resources; add `--dry-run` to preview discovery actions without touching VISA. |
 | `read-errors` | Read and consume SCPI Error Queue entries. | Diagnose SCPI or instrument errors after stopping acquisition; use `--simulate` or `--dry-run` for offline checks. |
-| `start-trigger-record` | Connect to the instrument and record samples to CSV. | Main logging command. |
-| `send-command` | POST one `software_trigger` command to the local command endpoint. | Used with `--trigger-mode software`. |
-| `stop` | POST a graceful stop request to the local stop endpoint. | Stop a running logger from another terminal. |
+| `start-trigger-record` | Run an acquisition: live instrument recording, dry-run planning, or simulation, with CSV output unless disabled or streaming. | Main logging command. |
+| `send-command` | POST one `software_trigger` command to the local command endpoint. | Used with `--trigger-mode software` and `--trigger-mode software-custom`. |
+| `stop` | POST a graceful stop request to the local stop endpoint. | Stop a running worker from another terminal. |
 | `status` | GET the local status endpoint and normalize the worker status. | Check worker health and correlate `run_id` without mutating state. |
 | `wait-ready` | Poll the local status endpoint until the worker control plane is reachable. | Orchestrator readiness gate before trigger/stop/status calls. |
+| `user-guide` | Open the bundled offline CLI user guide in the default browser. | Operator workflow guidance without a network documentation site. |
 
 Root options:
 
@@ -699,17 +729,41 @@ for the Worker fields and compatibility requirements.
 
 | Option | Description |
 | --- | --- |
-| none | Print raw VISA resources returned by PyVISA. This can include stale cached resources and does not open resources or run release-to-local cleanup. |
-| `--verify` | Open each discovered resource, query `*IDN?`, then close the session and resource manager. It performs no acquisition cleanup and sends no release-to-local SCPI. Text output marks rows as `live` or `stale`; JSON output includes `live`, `status`, and `detail`. ASRL/RS-232 checks use a short bounded timeout. |
-| `--live-only` | Verify resources and print only rows that answered. This implies `--verify`, suppresses stale resources, and still continues after an ASRL stale timeout. Verification closes each session and resource manager after its `*IDN?` query without acquisition cleanup or release-to-local SCPI. Text output prints `no live VISA resources found` if nothing is connected or reachable. |
-| `--dry-run` | Print the resource-discovery contract and exit 0 without creating a VISA resource manager, listing resources, opening resources, querying `*IDN?`, or running release/local cleanup. Can be combined with `--verify`, `--live-only`, and `--json`. |
-| `--visa-library TEXT`, `--backend TEXT` | Optional installed-environment PyVISA library/backend argument, such as `@py`. The backend package must be installed and loadable. Omit it to use the system default VISA runtime through `pyvisa.ResourceManager("@ivi")`. |
-| `--serial-read-termination VALUE` | CLI discovery/verification compatibility setting for ASRL resources only. Accepted values are `CRLF`, `LF`, `CR`, and `NONE`. It maps to the PyVISA session `read_termination` before querying `*IDN?`; it is not an acquisition setting. |
-| `--serial-write-termination VALUE` | CLI discovery/verification compatibility setting for ASRL resources only. Accepted values are `CRLF`, `LF`, `CR`, and `NONE`. It maps to the PyVISA session `write_termination` before querying `*IDN?`; it is not an acquisition setting. |
-| `--format json` | Emit one JSON object for scripts. Can be combined with `--verify` or `--live-only`. |
+| none | Print raw VISA resources returned by PyVISA (may include stale cached resources). |
+| `--verify` | Open each discovered resource, query `*IDN?`, then close the session and resource manager. |
+| `--live-only` | Verify resources and print only rows that answered; implies `--verify`. |
+| `--dry-run` | Print the resource-discovery contract and exit 0 without touching VISA. |
+| `--visa-library TEXT`, `--backend TEXT` | Optional installed-environment PyVISA library/backend argument, such as `@py`. |
+| `--serial-read-termination VALUE` | ASRL-only discovery/verification setting: `CRLF`, `LF`, `CR`, or `NONE`. |
+| `--serial-write-termination VALUE` | ASRL-only discovery/verification setting: `CRLF`, `LF`, `CR`, or `NONE`. |
+| `--format json` | Emit one JSON object for scripts; can combine with `--verify` or `--live-only`. |
 | `--json` | Alias for `--format json`. |
 
+Notes:
+
+- Plain `list-resources` does not open resources or run release-to-local
+  cleanup. Verification likewise performs no acquisition cleanup and sends no
+  release-to-local SCPI; it only queries `*IDN?` and closes each session and
+  the resource manager.
+- Text verification output marks rows as `live` or `stale`; JSON output
+  includes `live`, `status`, and `detail`. `--live-only` suppresses stale
+  rows, still continues after an ASRL stale timeout, and prints
+  `no live VISA resources found` in text mode when nothing answers.
+- ASRL/RS-232 checks use a short bounded timeout. The serial termination
+  options map to the PyVISA session `read_termination` / `write_termination`
+  before querying `*IDN?`; they are not acquisition settings.
+- `--dry-run` creates no VISA resource manager, lists and opens no resources,
+  queries no `*IDN?`, and runs no release/local cleanup. It can be combined
+  with `--verify`, `--live-only`, and `--json`.
+- The backend package named by `--visa-library` must be installed and
+  loadable. Omit it to use the system default VISA runtime through
+  `pyvisa.ResourceManager("@ivi")`.
+
 `read-errors` options:
+
+> Warning: live `read-errors` consumes SCPI Error Queue entries. Stop any
+> measurement, ensure exclusive control of the instrument, and do not run it
+> alongside an acquisition or another live session.
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -722,15 +776,14 @@ for the Worker fields and compatibility requirements.
 | `--format text\|json` | `text` | Human-readable summary or one structured JSON response. |
 | `--json` | Off | Alias for `--format json`. |
 
-Live `read-errors` uses a dedicated session, detects the model with `*IDN?`,
-checks the Core Product connection policy, and reads up to `--max-reads`
-replies. Use an explicit resource, stop any measurement, and ensure exclusive
-control before running it. Do not run it alongside an acquisition or another
-live session. Each `SYST:ERR?` query removes a queued error; no `*CLS` or
-`*RST` is sent. Reading stops at the first zero-code reply (No error) or the
-read limit. A nonzero reply at the limit does not confirm that the queue is
-empty. See [Supported Models](../core/supported-models.md) for connection
-restrictions; this command does not expand Product support.
+Live `read-errors` uses a dedicated session with an explicit resource,
+detects the model with `*IDN?`, checks the Core Product connection policy,
+and reads up to `--max-reads` replies. Each `SYST:ERR?` query removes a
+queued error; no `*CLS` or `*RST` is sent. Reading stops at the first
+zero-code reply (No error) or the read limit; a nonzero reply at the limit
+does not confirm that the queue is empty. See
+[Supported Models](../core/supported-models.md) for connection restrictions;
+this command does not expand Product support.
 
 `send-command` options:
 
@@ -739,11 +792,14 @@ restrictions; this command does not expand Product support.
 | `--port N` | `8765` | Local command endpoint port. Supported range: `1` to `65535`. |
 | `--timeout-ms N` | `3000` | HTTP client timeout in milliseconds. Supported range: `100` to `600000`. |
 | `--command NAME` | `software_trigger` | Meters command name. This revision supports only `software_trigger`. |
-| `--arguments-json JSON` | `{}` | Complete JSON command arguments object. Use `{"metadata":{...}}` to attach trigger metadata written to CSV as `trigger_metadata`. Invalid JSON, non-object metadata, and other command validation failures are rejected before sending the request. |
+| `--arguments-json JSON` | `{}` | Complete JSON command arguments object; `{"metadata":{...}}` attaches trigger metadata (JSONL `sample` events, and full CSV `trigger_metadata` with `--csv-format full`). |
 | `--job-id TEXT` | unset | Optional client-generated job id echoed by the command envelope only. |
 | `--format text\|json` | `text` | Response output format. `json` emits one structured object for agent callers. |
 | `--json` | Off | Alias for `--format json`. |
 | `--dry-run` | Off | Preview the request locally without sending HTTP. |
+
+Invalid `--arguments-json` JSON, non-object metadata, and other command
+validation failures are rejected before the request is sent.
 
 `stop` options:
 
@@ -774,9 +830,15 @@ restrictions; this command does not expand Product support.
 | `--format text\|json` | `text` | Response output format. `json` emits normalized status plus readiness timing fields. |
 | `--json` | Off | Alias for `--format json`. |
 
+`user-guide` options:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--lang en\|zh-TW` | `en` | Bundled guide language to open in the default browser. |
+
 ## Trigger Modes
 
-| Mode | How capture starts | Read path | CSV `trigger_source` | Notes |
+| Mode | How capture starts | Read path | Full CSV `trigger_source` | Notes |
 | --- | --- | --- | --- | --- |
 | `software` | `send-command` posts to the local HTTP endpoint, or `--timer-interval-s` creates automatic timed software events. | `READ?` | `software` or `timer` | Default when `--trigger-mode` is omitted. The timed software path uses fixed-delay spacing after each capture attempt. |
 | `external` | The instrument receives an external hardware trigger edge. | `FETC?` | `hardware` | Use `--trigger-mode external`. |
@@ -803,9 +865,15 @@ after that many successful timed samples.
 | Option | Required | Default | Description |
 | --- | --- | --- | --- |
 | `--resource RESOURCE` | Yes | None | VISA resource string, for example USB or TCPIP HiSLIP. |
-| `--model MODEL`, `--instrument-model MODEL` | No | auto for live; required for non-deterministic dry-run/simulate | Accepts a canonical model token or registered stable model ID. It is an expected-model guard for live runs and a planning profile selector for dry-run/simulate. Core profile logic normalizes and validates values such as `34460A`, `34461A`, `keysight-34460a`, and `keysight-34461a`. |
-| `--visa-library TEXT`, `--backend TEXT` | No | system default | Optional installed-environment PyVISA library/backend argument, such as `@py`. The backend package must be installed and loadable. Dry-run and simulator runs accept the option but do not open VISA. |
+| `--model MODEL`, `--instrument-model MODEL` | No | auto for live; required for non-deterministic dry-run/simulate | Expected-model guard for live runs; planning profile selector for dry-run/simulate. |
+| `--visa-library TEXT`, `--backend TEXT` | No | system default | Optional installed-environment PyVISA library/backend argument, such as `@py`. |
 | `--timeout-ms N` | No | `5000` | VISA session timeout in milliseconds. Supported range: `100` to `600000`. |
+
+`--model` accepts a canonical model token or registered stable model ID; Core
+profile logic normalizes and validates values such as `34460A`, `34461A`,
+`keysight-34460a`, and `keysight-34461a`. The `--visa-library` backend package
+must be installed and loadable; dry-run and simulator runs accept the option
+but do not open VISA.
 
 ### Measurement settings
 
@@ -813,16 +881,26 @@ after that many successful timed samples.
 | --- | --- | --- | --- |
 | `--measurement current-dc\|voltage-dc\|voltage-dc-ratio\|current-ac\|voltage-ac\|frequency\|period\|resistance-2w\|resistance-4w` | No | `current-dc` | Measurement type. |
 | `--nplc VALUE` | No | `1.0` | Integration time in power-line cycles for DC current, DC voltage, DCV ratio, and resistance. Allowed values for DC/resistance/ratio: `0.02`, `0.2`, `1`, `10`, `100`. AC current, AC voltage, Frequency, and Period accept only the neutral default `1.0`. |
-| `--auto-zero on\|off\|once` | No | `on` | Auto Zero for supported measurements. `once` is valid with DC current, DC voltage, and 2-wire resistance. DCV ratio accepts only the default/on behavior and writes no Auto Zero SCPI; 4-wire resistance and AC measurements leave Auto Zero to the instrument. |
+| `--auto-zero on\|off\|once` | No | `on` | Auto Zero for supported measurements; see the notes below the table. |
 | `--auto-range on\|off` | No | `on` | Enable or disable Auto Range. |
 | `--range VALUE` | Required when `--auto-range off` | None | Manual range for the selected measurement. Amps for current, volts for voltage, volts for Frequency/Period input range, and ohms for resistance. |
 | `--current-range VALUE` | Current DC only | None | Compatibility alias for `--range` with `current-dc`. Do not combine with `--range`; invalid with AC current, voltage, and resistance measurements. |
 | `--ac-bandwidth-hz 3\|20\|200` | AC/Frequency/Period only | Measurement-specific | AC bandwidth/filter setting. AC current/voltage leave it unchanged when omitted; Frequency/Period default to `20` Hz. |
 | `--gate-time-s 0.01\|0.1\|1` | Frequency/Period only | `0.1` | Frequency/Period aperture or gate time in seconds. |
 | `--freq-period-timeout auto\|1s` | Frequency only | `auto` | Use automatic Frequency timeout or disable auto timeout for the fixed 1-second behavior. Period rejects this option and sends no timeout SCPI. |
-| `--current-terminal 3\|10` | Current only | None | Current input terminal for profiles that expose terminal selection. The 34461A 10 A range requires `--current-terminal 10`; `--current-terminal 10` is valid only with the 10 A range. The 34460A profile rejects current terminal selection. |
+| `--current-terminal 3\|10` | Current only | None | Current input terminal for profiles that expose terminal selection; see the notes below the table. |
 | `--dcv-input-impedance default\|10m\|auto` | DC Voltage or DCV Ratio only | `default` | DC voltage input impedance. `default` writes no impedance command; `10m` forces 10 MOhm; `auto` enables the instrument Auto mode, which may show HighZ on low DC voltage ranges. |
 | `--vm-comp-slope pos\|neg` | No | None | Configure rear-panel VM Comp output pulse slope. Omit to leave VM Comp unchanged. |
+
+Measurement notes:
+
+- `--auto-zero once` is valid only with DC current, DC voltage, and 2-wire
+  resistance. DCV ratio accepts only the default/on behavior and writes no
+  Auto Zero SCPI; 4-wire resistance, AC measurements, Frequency, and Period
+  leave Auto Zero to the instrument.
+- The 34461A 10 A range requires `--current-terminal 10`, and
+  `--current-terminal 10` is valid only with the 10 A range. The 34460A
+  profile rejects current terminal selection.
 
 ### Simple trigger and control
 
@@ -847,14 +925,22 @@ after that many successful timed samples.
 | `--monitor-overflow` | Custom modes only | Off | Monitor reading-memory overflow; automatically enabled for Infinity or Stop on overflow. |
 | `--stop-on-overflow` | Custom modes only | Off | Stop when overflow is detected. |
 | `--sample-count N` | Custom modes only | None | Instrument sample count per trigger. Supported range: `1` to `1000000`. Required with custom modes; not valid with simple modes. |
-| `--buffer-drain-size N` | Custom modes only | None | Maximum readings to remove per buffer drain. Supported range: `1` to `10000`, capped by the instrument profile reading memory. Advanced option valid only with custom modes; does not change `TRIG:COUNT`, `SAMP:COUNT`, or instrument reading memory capacity. |
-| `--allow-buffer-overflow-risk` | No | Off | Allow custom modes to request more readings than the selected profile reading memory. This depends on draining readings fast enough and may lose data or produce SCPI errors. It does not allow unsupported ranges, terminals, trigger modes, or `--buffer-drain-size` values above reading memory. |
+| `--buffer-drain-size N` | Custom modes only | None | Maximum readings to remove per buffer drain. Supported range: `1` to `10000`, capped by profile reading memory. |
+| `--allow-buffer-overflow-risk` | No | Off | Allow custom modes to request more readings than the selected profile reading memory; see the safety note below. |
+
+`--buffer-drain-size` does not change `TRIG:COUNT`, `SAMP:COUNT`, or
+instrument reading memory capacity.
+
+> Safety: `--allow-buffer-overflow-risk` depends on draining readings fast
+> enough and may lose data or produce SCPI errors. It does not allow
+> unsupported ranges, terminals, trigger modes, or `--buffer-drain-size`
+> values above reading memory.
 
 ### Output and Streaming
 
 | Option | Required | Default | Description |
 | --- | --- | --- | --- |
-| `--csv PATH` | No | Disabled with Streaming; otherwise `data/YYYY-MM-DD-HH-MM-SS.csv` | Explicit CSV output path. Empty or whitespace-only paths are rejected with exit code `2`, including dry-run. Without Streaming, omission creates a UTC+8 timestamped file under `data`. Parent directories are created only when CSV is enabled. |
+| `--csv PATH` | No | Disabled with Streaming; otherwise `data/YYYY-MM-DD-HH-MM-SS.csv` | Explicit CSV output path; empty or whitespace-only paths are rejected with exit code `2`, including dry-run. |
 | `--no-csv` | No | Off | Disable CSV output for this run when an external orchestrator persists JSONL `sample` events. Mutually exclusive with `--csv`. |
 | `--csv-format full\|data` | No | `data` | `data` writes timestamp, value and unit; `full` preserves the old 10-column CSV with trigger and measurement metadata. |
 | `--csv-time-columns elapsed,delta` | No | None | Add one or both relative timing columns in seconds with 3 decimal places. |
@@ -862,13 +948,21 @@ after that many successful timed samples.
 | `--json` | No | Off | Alias for `--status-format jsonl`. |
 | `--streaming` | No | Off | Select Run-bound Streaming; requires JSONL. CSV is disabled unless `--csv PATH` is explicit. |
 
+Without Streaming, omitting `--csv` creates a UTC+8 timestamped file under
+`data`; parent directories are created only when CSV is enabled. The full
+CSV/streaming rules are in [CSV Output](#csv-output).
+
 ### Hardware-free execution modes
 
 | Option | Required | Default | Description |
 | --- | --- | --- | --- |
 | `--dry-run` | No | Off | Validate arguments and print the planned measurement, SCPI, read path, and cleanup contract without opening VISA, writing CSV, or starting the HTTP server. |
-| `--simulate` | No | Off | Run against a deterministic simulated instrument backend instead of opening a real VISA session. Simple simulation may omit `--max-samples` with or without `--streaming` to run without a hidden sample cap, or specify it to finish naturally. For infinite simulation, the user or Orchestrator must arrange the existing Stop. |
+| `--simulate` | No | Off | Run against a deterministic simulated instrument backend instead of opening a real VISA session. |
 
+
+Simple simulation may omit `--max-samples`, with or without `--streaming`, to
+run without a hidden sample cap, or specify it to finish naturally. For
+infinite simulation, the user or Orchestrator must arrange the existing Stop.
 
 `--measurement` defaults to `current-dc`, so existing current logging commands do
 not need to specify it. New commands should prefer `--range`; `--current-range`
@@ -884,25 +978,18 @@ is active on lower DC voltage ranges.
 
 ## Agent-Friendly CLI Workflows
 
-Inspect the static tool manifest and capabilities without opening VISA or
-creating an artifact:
+Inspect the static tool manifest and capabilities before constructing a
+scheduler request, without opening VISA or creating an artifact:
 
 ```powershell
 .\.venv\Scripts\meters-tool.exe manifest --json
 .\.venv\Scripts\meters-tool.exe capabilities --json
-```
-
-`manifest` reports tool identity and worker protocol compatibility only. See
-the `manifest` entry under [Command Reference](#command-reference) for the
-exact payload.
-
-Inspect capabilities before constructing a scheduler request without opening
-VISA or creating an artifact:
-
-```powershell
-.\.venv\Scripts\meters-tool.exe capabilities --json
 .\.venv\Scripts\meters-tool.exe capabilities --model 34461A --json
 ```
+
+`manifest` reports tool identity and worker protocol compatibility only; see
+the `manifest` and `capabilities` entries under
+[Command Reference](#command-reference) for the exact payloads.
 
 When `--model` is omitted, the response identifies the Core fallback capability
 profile and separately reports that runtime identity detection was not
@@ -911,11 +998,13 @@ transport/backend scope together with the requested measurement and trigger
 mode; the aggregate live validation status alone is not sufficient.
 
 Use `--dry-run` to validate a command and inspect the planned SCPI/read path
-without touching the instrument:
+without touching the instrument. Dry-run performs no VISA I/O and cannot
+auto-detect the model, so a non-simulator resource also needs `--model`:
 
 ```powershell
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --trigger-mode immediate `
   --measurement voltage-dc `
   --max-samples 1 `
@@ -969,7 +1058,8 @@ Recommended orchestrator flow:
 5. Use `POST /command` only for software-triggered modes, and `POST /stop` for
    graceful stop.
 6. Read stdout JSONL and the default CSV output for run results. With
-   `--no-csv`, persist the JSONL `sample` events instead.
+   `--no-csv --status-format jsonl` (or `--json`), persist the JSONL `sample`
+   events instead; `--no-csv` alone does not enable JSONL.
 
 See [Meters Orchestrator Workflows](../../docs/contracts/meters-orchestrator-workflows.md) for a complete
 Python subprocess workflow.
@@ -1011,8 +1101,10 @@ Output:
  "schema_version": 2, "status": "accepted", "timestamp_utc": "2026-05-18T..."}
 ```
 
-If the endpoint is not listening (process already stopped), exits with code 0
-and emits `{"status": "already_stopped", ...}`.
+On Windows, if the endpoint is not listening (process already stopped),
+exits with code 0 and emits `{"status": "already_stopped", ...}`. This
+already-stopped success is a Windows behavior; on other platforms a refused
+connection is reported as a connection failure with exit code 3.
 
 ### status --format json
 
@@ -1055,13 +1147,15 @@ included in `errors`.
 | Validation/usage error | — | — | `2` |
 | Instrument communication failure or invalid reply | `failed` (in `partial_result`, if present) | `false` (in `partial_result`, if present) | `3` |
 
-Exit code `0` and `status: "ok"` indicate a completed query, not an absence
-of SCPI errors. Check `errors` for instrument errors and `queue_cleared` to
-confirm the queue was drained. Dry-run uses `event: "dry_run"` and
-`status: "dry_run"`. A rejected request or instrument failure emits
-`event: "error"`, `status: "error"`, `message`, and `exit_code`. If errors
-were already retrieved, `partial_result` preserves them and counts parsed
-replies before failure. Do not assume a failed query left the queue unchanged.
+- Exit code `0` and `status: "ok"` indicate a completed query, not an absence
+  of SCPI errors. Check `errors` for instrument errors and `queue_cleared` to
+  confirm the queue was drained.
+- Dry-run uses `event: "dry_run"` and `status: "dry_run"`.
+- A rejected request or instrument failure emits `event: "error"`,
+  `status: "error"`, `message`, and `exit_code`. If errors were already
+  retrieved, `partial_result` preserves them and counts parsed replies before
+  failure.
+- Do not assume a failed query left the queue unchanged.
 See the [CLI JSON / JSONL Contract](../contracts/meters-cli-jsonl-contract.md#scpi-error-queue)
 for the response contract.
 
@@ -1069,15 +1163,19 @@ for the response contract.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Success, including reachable `status` with `fatal_error` and `stop` when the endpoint is already stopped. |
+| `0` | Success, including reachable `status` with `fatal_error` and, on Windows, `stop` when the endpoint is already stopped. |
+| `1` | `user-guide` could not open the bundled guide: the guide file is missing, or opening it in the browser failed. |
 | `2` | Validation or usage error before the requested operation runs. |
 | `3` | Runtime, connection, HTTP request failure, invalid `/status` JSON, or `wait-ready` timeout. |
 
 
-## Validated Argument Limits
+## Main Numeric Ranges
 
-The CLI validates user input before opening the instrument. Values outside these
-ranges fail fast with a clear error.
+The CLI validates user input before opening the instrument, and values outside
+the accepted ranges fail fast with a clear error. This table lists the main
+numeric ranges only; it is not a complete list of every validated argument.
+For the complete limits, see the option tables above and
+`meters-tool <command> --help`.
 
 | Argument | Accepted values |
 | --- | --- |
@@ -1110,22 +1208,27 @@ starts. The event includes `command_url`, `stop_url`, and `status_url`. Treat it
 as the signal that `/command`, `/stop`, and non-mutating `/status` requests can
 be sent; it is not a first-sample or measurement-complete signal.
 
-`--trigger-timeout-ms` is most important for external trigger modes. If it is
-shorter than the expected time between external edges, the console will keep
-printing hardware trigger timeout/re-arm status and no capture may occur until a
-future edge arrives inside the timeout window. In software mode, this value is
-used only as part of the worker polling cadence and is capped internally at
-200 ms per wait; it is not a measurement-completion timeout.
+Trigger timeout behavior:
 
-For Agent or automation use, classify trigger wait outcomes conservatively:
-an external trigger edge that has not arrived yet is a normal waiting condition,
-not an error. In simple external mode, repeated PyVISA status-byte poll timeouts
-are diagnosed without becoming fatal acquisition failures: the 5th consecutive
-timeout emits a warning, the 25th consecutive timeout increments `errors` and
-emits a degraded status, and every additional 25 consecutive timeouts increments
-`errors` again. A successful status-byte poll resets the consecutive timeout
-count. Actual `READ?`, `FETC?`, connection, identity, or SCPI command failures
-are acquisition errors and may be fatal.
+- `--trigger-timeout-ms` is most important for external trigger modes. If it
+  is shorter than the expected time between external edges, the console keeps
+  printing hardware trigger timeout/re-arm status, and no capture may occur
+  until a future edge arrives inside the timeout window.
+- In software mode, this value is used only as part of the worker polling
+  cadence and is capped internally at 200 ms per wait; it is not a
+  measurement-completion timeout.
+- For Agent or automation use, classify trigger wait outcomes conservatively:
+  an external trigger edge that has not arrived yet is a normal waiting
+  condition, not an error.
+- In simple external mode, repeated PyVISA status-byte poll timeouts are
+  diagnosed without becoming fatal acquisition failures:
+  - the 5th consecutive timeout emits a warning;
+  - the 25th consecutive timeout increments `errors` and emits a degraded
+    status;
+  - every additional 25 consecutive timeouts increments `errors` again;
+  - a successful status-byte poll resets the consecutive timeout count.
+- Actual `READ?`, `FETC?`, connection, identity, or SCPI command failures are
+  acquisition errors and may be fatal.
 
 Manual range values are whitelisted per measurement type:
 
@@ -1187,6 +1290,25 @@ resource, then run one-sample smoke checks, then use the trigger mode that fits
 the experiment. The resource strings shown below are illustrative placeholders.
 Use exact values returned by VISA discovery and CSV paths appropriate for your
 instrument and test run.
+
+Dry-run examples include `--model 34461A` because dry-run performs no VISA I/O
+and cannot auto-detect the model from a non-simulator resource; substitute
+`--model 34460A` when planning for a 34460A. Expected-row notes below name the
+default `data` CSV fields first; `measurement_type`, `trigger_source`, and
+metadata fields appear only with `--csv-format full` (see
+[CSV Output](#csv-output)).
+
+Smoke-test overview (the full copyable commands remain in each section):
+
+| Measurement | Section | Measurement-specific flags | Expected `unit` |
+| --- | --- | --- | --- |
+| `current-dc` | [Current DC](#current-dc-smoke-test) | `--range`, `--current-terminal` for 10 A | `A` |
+| `voltage-dc` | [Voltage DC](#voltage-dc-smoke-tests) | `--dcv-input-impedance` | `V` |
+| `voltage-dc-ratio` | [DCV Ratio](#dcv-ratio-smoke-tests) | signal/reference wiring | `ratio` |
+| `current-ac` / `voltage-ac` | [AC Current And Voltage](#ac-current-and-voltage-smoke-tests) | `--ac-bandwidth-hz` | `A` / `V` |
+| `frequency` / `period` | [Frequency And Period](#frequency-and-period-smoke-tests) | `--ac-bandwidth-hz`, `--gate-time-s`, `--freq-period-timeout` (frequency) | `Hz` / `s` |
+| `resistance-2w` | [Resistance 2-Wire](#resistance-2-wire-smoke-tests) | Kelvin not required | `Ohm` |
+| `resistance-4w` | [Resistance 4-Wire](#resistance-4-wire-smoke-tests) | Kelvin HI/LO Sense wiring | `Ohm` |
 
 Before running the live examples below, copy an exact resource returned by
 `list-resources --live-only` and set it once for the current PowerShell session:
@@ -1361,7 +1483,8 @@ Use this order when preparing a live acquisition:
    `--trigger-mode immediate` and `--max-samples 1`.
 3. Run the specific trigger mode needed for the experiment: software (optionally
    timed), external, immediate, or custom/buffered.
-4. Confirm the CSV `measurement_type`, `unit`, `trigger_source`, and row count.
+4. Confirm the CSV `unit` and row count; with `--csv-format full`, also
+   confirm `measurement_type` and `trigger_source`.
 5. Confirm graceful stop behavior with `stop`, Ctrl+C, Ctrl+Break, or `q`
    before relying on long unattended runs.
 
@@ -1391,13 +1514,15 @@ One immediate current sample:
   --max-samples 1
 ```
 
-For current rows, expect `measurement_type=current_dc` and `unit=A` in the CSV.
+For current rows, expect `unit=A` in the default CSV; with
+`--csv-format full`, also expect `measurement_type=current_dc`.
 
 Dry-run 10 A terminal check:
 
 ```powershell
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --trigger-mode immediate `
   --measurement current-dc `
   --auto-range off `
@@ -1465,7 +1590,7 @@ Terminal 2, send one software trigger:
 .\.venv\Scripts\meters-tool.exe send-command --port 8765
 ```
 
-Run the `send-command` command five times. The logger stops automatically after
+Run the `send-command` command five times. The worker stops automatically after
 five successful samples because of `--max-samples 5`.
 
 ### Voltage DC Smoke Tests
@@ -1475,6 +1600,7 @@ Dry-run Auto Zero once check:
 ```powershell
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --trigger-mode immediate `
   --measurement voltage-dc `
   --auto-zero once `
@@ -1541,7 +1667,8 @@ Live Auto Zero once smoke check:
   --status-format jsonl
 ```
 
-For voltage rows, expect `measurement_type=voltage_dc` and `unit=V` in the CSV.
+For voltage rows, expect `unit=V` in the default CSV; with
+`--csv-format full`, also expect `measurement_type=voltage_dc`.
 Voltage can also be selected with custom/buffered modes through
 `--measurement voltage-dc`; those paths use the same measurement configuration
 and the existing custom-mode trigger/read flow. Run a longer buffered
@@ -1595,6 +1722,7 @@ Dry-run DCV Ratio check:
 ```powershell
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --trigger-mode immediate `
   --measurement voltage-dc-ratio `
   --max-samples 1 `
@@ -1630,24 +1758,27 @@ smoke check:
   --status-format jsonl
 ```
 
-For DCV Ratio rows, expect `measurement_type=voltage_dc_ratio`, `unit=ratio`,
-and CSV/JSONL `measurement_metadata` containing signal/reference voltage fields
-when the backend supports `DATA2?`.
+For DCV Ratio rows, expect `unit=ratio` in the default CSV. With
+`--csv-format full`, also expect `measurement_type=voltage_dc_ratio` and
+`measurement_metadata` containing signal/reference voltage fields when the
+backend supports `DATA2?`; the same metadata is present in JSONL `sample`
+events.
 
 ### AC Current And Voltage Smoke Tests
 
 AC current and AC voltage use the same trigger/read flow as other scalar
-measurements. They configure the 34461A AC function, Auto Range/manual range,
-and optional AC bandwidth. The CLI does not write NPLC or Auto Zero SCPI for AC
-measurements. For live smoke testing, start with immediate mode, Auto Range on,
-and `--max-samples 1`, then compare the CLI CSV row to the 34461A front-panel
-reading.
+measurements. They configure the connected supported model's AC function,
+Auto Range/manual range, and optional AC bandwidth. The CLI does not write
+NPLC or Auto Zero SCPI for AC measurements. For live smoke testing, start with
+immediate mode, Auto Range on, and `--max-samples 1`, then compare the CLI CSV
+row to the connected model's front-panel reading.
 
 Dry-run AC bandwidth check:
 
 ```powershell
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --trigger-mode immediate `
   --measurement voltage-ac `
   --ac-bandwidth-hz 20 `
@@ -1696,9 +1827,10 @@ Suggested manual-range AC current smoke test:
   --max-samples 1
 ```
 
-For AC rows, expect `measurement_type=voltage_ac` with `unit=V`, or
-`measurement_type=current_ac` with `unit=A`. During live smoke testing, compare
-the CLI CSV row to the 34461A front-panel reading before relying on longer
+For AC rows, expect `unit=V` (voltage) or `unit=A` (current) in the default
+CSV; with `--csv-format full`, also expect `measurement_type=voltage_ac` or
+`measurement_type=current_ac`. During live smoke testing, compare the CLI CSV
+row to the connected model's front-panel reading before relying on longer
 acquisitions.
 
 ### Frequency And Period Smoke Tests
@@ -1714,6 +1846,7 @@ Preview each setup before live I/O:
 ```powershell
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --measurement frequency `
   --trigger-mode immediate `
   --max-samples 1 `
@@ -1722,6 +1855,7 @@ Preview each setup before live I/O:
 
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --measurement period `
   --trigger-mode immediate `
   --max-samples 1 `
@@ -1732,8 +1866,9 @@ Preview each setup before live I/O:
 After reviewing the plans, a bounded Auto Range live smoke run uses the same
 commands without `--dry-run` and with an explicit `--csv` path. Run Frequency
 and Period separately, one sample each, and compare the CSV value to the front
-panel. Frequency rows use `measurement_type=frequency`, `unit=Hz`; Period rows
-use `measurement_type=period`, `unit=s`.
+panel. Frequency rows use `unit=Hz` and Period rows use `unit=s` in the
+default CSV; with `--csv-format full`, they also carry
+`measurement_type=frequency` and `measurement_type=period`.
 
 ### Resistance 2-Wire Smoke Tests
 
@@ -1766,8 +1901,8 @@ Manual 1000 Ohm range, one immediate resistance sample:
   --max-samples 1
 ```
 
-For resistance rows, expect `measurement_type=resistance_2w` and `unit=Ohm` in
-the CSV. The measured value should be plausible for the connected resistor or
+For resistance rows, expect `unit=Ohm` in the default CSV; with
+`--csv-format full`, also expect `measurement_type=resistance_2w`. The measured value should be plausible for the connected resistor or
 open/fixture condition. `resistance-2w` can also be selected with the existing
 software (optionally timed), external, and custom/buffered modes; run a focused
 real-instrument check before relying on those resistance trigger paths in
@@ -1806,8 +1941,8 @@ Manual 1000 Ohm range, one immediate 4-wire resistance sample:
   --max-samples 1
 ```
 
-For 4-wire resistance rows, expect `measurement_type=resistance_4w` and
-`unit=Ohm` in the CSV. Use Kelvin leads or the appropriate HI/LO Sense wiring
+For 4-wire resistance rows, expect `unit=Ohm` in the default CSV; with
+`--csv-format full`, also expect `measurement_type=resistance_4w`. Use Kelvin leads or the appropriate HI/LO Sense wiring
 for the selected front or rear terminals.
 
 ### Software Trigger With Metadata
@@ -1853,7 +1988,7 @@ full, the HTTP endpoint returns `429`.
 ```
 
 This mode is PC-controlled and uses `READ?`. It is intended as a convenience
-logger, not a no-loss precision timing mode.
+recording mode, not a no-loss precision timing mode.
 
 ### External Hardware Trigger, Bounded Run
 
@@ -1871,8 +2006,8 @@ logger, not a no-loss precision timing mode.
   --nplc 1.0
 ```
 
-Each accepted external trigger edge should produce one CSV row with
-`trigger_source=hardware`. Hardware trigger timeout is treated as a normal
+Each accepted external trigger edge should produce one CSV row; with
+`--csv-format full`, that row carries `trigger_source=hardware`. Hardware trigger timeout is treated as a normal
 protective re-arm condition; it should not be counted as an error by itself.
 
 ### Immediate Mode, Bounded Run
@@ -1911,8 +2046,9 @@ This mode uses the selected profile's reading memory to reduce per-sample
 `READ?` communication overhead. It is not an instrument internal timer mode:
 sample cadence is still
 set by measurement speed, DC/resistance NPLC and Auto Zero, Auto Range, range
-settling, and instrument trigger/sample behavior. CSV `trigger_metadata` marks
-custom rows with `time_basis=pc_data_remove_time_not_instrument_sample_time`.
+settling, and instrument trigger/sample behavior. With `--csv-format full`,
+CSV `trigger_metadata` marks custom rows with
+`time_basis=pc_data_remove_time_not_instrument_sample_time`.
 The expected row count is `trigger_count * sample_count`. Requests above the
 selected profile reading memory are rejected unless `--allow-buffer-overflow-risk`
 is set.
@@ -2022,7 +2158,7 @@ pulse slope.
 
 ## Stopping A Run
 
-The logger prints the local control endpoints when it starts:
+The worker prints the local control endpoints when it starts:
 
 ```text
 command endpoint: http://127.0.0.1:8765/command
@@ -2054,13 +2190,10 @@ cleanup_release_to_local: ...
 software trigger server stopped
 ```
 
-If `stop` is sent after the logger already exited, it may print:
-
-```text
-already stopped (endpoint not listening)
-```
-
-That is treated as success.
+On Windows, if `stop` is sent after the worker already exited, it may print
+`already stopped (endpoint not listening)`, which is treated as success; see
+[stop --format json](#stop---format-json) for the platform limit of this
+already-stopped behavior.
 
 ## Console Status Output
 
@@ -2096,7 +2229,7 @@ PC writer-arrival time, not an instrument ADC clock; multiple buffered readings
 returned together share one time and subsequent rows in that batch report
 `delta_t_s=0.000`.
 
-Without `--streaming`, if `--csv` is omitted, the logger writes to a UTC+8 timestamped file under
+Without `--streaming`, if `--csv` is omitted, the worker writes to a UTC+8 timestamped file under
 `data`, for example `data/2026-05-11-14-30-05.csv`. Passing `--csv PATH`
 continues to write to that exact path. Passing `--no-csv` explicitly disables
 the CSV writer, file, and CSV-only parent-directory creation; it is mutually
@@ -2151,7 +2284,7 @@ The `full` layout fields (in the original order) are:
 - If a measurement or query receives an unexpected identity-like response,
   responses appear mismatched or shifted between commands, or instrument state
   changes unexpectedly during a run, first check whether another Meters CLI,
-  WebUI, logger, test process, or external VISA application is accessing the
+  WebUI, worker, test process, or external VISA application is accessing the
   same physical instrument. Stop the competing controller before investigating
   other causes.
 - If `list-resources` shows stale cached resources, run `list-resources --live-only`

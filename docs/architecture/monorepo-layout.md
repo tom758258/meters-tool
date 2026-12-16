@@ -11,6 +11,7 @@ tests/
   cli/
   help/
   packaging/
+  tooling/
   webui/
 docs/
   architecture/
@@ -26,7 +27,10 @@ scripts/
 application. It is not a fourth Python import package and is not part of the
 root Python distribution metadata. It launches the private WebUI Desktop host,
 reuses the existing FastAPI/static WebUI, and does not own or duplicate Core,
-instrument, acquisition, or cleanup behavior.
+instrument, acquisition, or cleanup behavior. The `version` in
+`desktop/package.json` and `desktop/package-lock.json` must match
+`[project].version` in the root `pyproject.toml`; the release tooling rejects
+a mismatch.
 
 ## Dependency and Ownership
 
@@ -66,7 +70,7 @@ intentionally absent.
 New code must use the clean package imports:
 
 ```python
-meters_tool_core
-meters_tool_cli
-meters_tool_webui
+import meters_tool_core
+import meters_tool_cli
+import meters_tool_webui
 ```

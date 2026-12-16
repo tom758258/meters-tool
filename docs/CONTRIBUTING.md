@@ -39,10 +39,11 @@ Meters Tool is one distribution with three independent import packages:
 * `meters_tool_cli` owns the command-line adapter and depends on Core.
 * `meters_tool_webui` owns the WebUI adapter and depends on Core.
 
-Core must not import CLI or WebUI. CLI must not import WebUI. Adapter UI state
-is not a safety boundary: Core enforces the product support gate for CLI,
-WebUI, and direct Core starts. See [Monorepo Layout](architecture/monorepo-layout.md)
-for full component boundaries and architecture ownership rules.
+Core must not import CLI or WebUI; CLI and WebUI are peer adapters and must
+not import each other. Adapter UI state is not a safety boundary: Core
+enforces the product support gate for CLI, WebUI, and direct Core starts. See
+[Monorepo Layout](architecture/monorepo-layout.md) for full component
+boundaries and architecture ownership rules.
 
 ## Testing Expectations
 
@@ -62,9 +63,22 @@ refactors, or tests that can fully use simulators or fake instruments.
 ## Real-Instrument Validation
 
 Live validation is explicit opt-in. Do not scan, infer, or guess a real
-resource for unattended tests. Use an operator-provided resource and the
-maintained wrapper, which selects target-aware cases, keeps runs bounded, and
-writes reviewable artifacts:
+resource for unattended tests. Before running the maintained wrapper, confirm
+these prerequisites:
+
+* Run `-PlanOnly` first to inspect the plan without opening VISA; a live run
+  requires interactive confirmation.
+* Ensure no other Meters CLI, WebUI, logger, test process, or external VISA
+  application is actively using the same physical instrument. Independent
+  concurrent clients can interfere with SCPI command/response ordering or
+  instrument state. This is an operator prerequisite; Meters Tool does not
+  enforce it with an automatic lock.
+* Never place a real VISA resource, complete serial number, private or
+  link-local lab address, or personal filesystem path in a commit, issue, or
+  public artifact.
+
+Use an operator-provided resource and the maintained wrapper, which selects
+target-aware cases, keeps runs bounded, and writes reviewable artifacts:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
@@ -75,24 +89,31 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
   -Suite "<SUITE>"
 ```
 
-Use `-PlanOnly` first to inspect the plan without opening VISA. A live run
-requires interactive confirmation.
-
-Before starting real live validation, ensure that no other Meters CLI, WebUI,
-logger, test process, or external VISA application is actively using the same
-physical instrument. Independent concurrent clients can interfere with SCPI
-command/response ordering or instrument state. This is an operator prerequisite;
-Meters Tool does not enforce it with an automatic lock.
-
 Where an optional backend is in scope, pass `-VisaLibrary "@py"`; the wrapper
 records the selected backend in its report.
-Do not place a real VISA resource, complete serial number, private or
-link-local lab address, or personal filesystem path in a commit, issue, or
-public artifact.
 
-By default, the preflight and live CLI validation scripts retain only redacted `shareable/report.json` and `shareable/summary.md` for each run (per model for preflight). CLI command output is captured in memory when practical, while required CSV/JSONL files remain temporary until assertions and report generation complete. Run with `-DebugArtifacts` to keep the original private raw and detailed shareable artifacts for investigation. A shareable generation failure fails closed and retains only a redacted `private/error-summary.md`. Minimal shareable reports may support reviewed exact-scope promotion when they contain the required case, data-integrity, identity, error and cleanup evidence; a PASS alone never promotes support.
+#### Artifact retention
 
-Debug runs keep full local raw evidence under `private/` and sanitized detailed artifacts under `shareable/`; never publish `private/`. In minimal mode the shareable report inlines validated CSV header, row count, measurement type and unit evidence (no measurement values or trigger metadata). Missing, empty, malformed or unsupported shareable evidence fails closed rather than exposing raw data.
+**Never publish `private/`.** Debug runs keep full local raw evidence under
+`private/`; only the sanitized `shareable/` artifacts are for sharing.
+
+* **Default (minimal):** the preflight and live CLI validation scripts retain
+  only redacted `shareable/report.json` and `shareable/summary.md` for each run
+  (per model for preflight). CLI command output is captured in memory when
+  practical, while required CSV/JSONL files remain temporary until assertions
+  and report generation complete. The minimal shareable report inlines
+  validated CSV header, row count, measurement type, and unit evidence (no
+  measurement values or trigger metadata). Minimal shareable reports may
+  support reviewed exact-scope promotion when they contain the required case,
+  data-integrity, identity, error, and cleanup evidence; a PASS alone never
+  promotes support.
+* **Debug (`-DebugArtifacts`):** keeps the original private raw artifacts and
+  detailed shareable artifacts for investigation: full local raw evidence
+  under `private/` and sanitized detailed artifacts under `shareable/`.
+* **Failure:** a shareable generation failure fails closed and retains only a
+  redacted `private/error-summary.md`. Missing, empty, malformed, or
+  unsupported shareable evidence also fails closed rather than exposing raw
+  data.
 
 ### New Models and Capabilities
 

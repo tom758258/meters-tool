@@ -56,14 +56,14 @@ backends, measurements, triggers, and important limits.</p>
 <td>Keysight 34461A</td>
 <td style="text-align: right;">10000</td>
 <td style="text-align: right;">10 A with 10A terminal</td>
-<td>supported</td>
+<td>Open</td>
 </tr>
 <tr>
 <td><code>keysight-34460a</code></td>
 <td>Keysight 34460A</td>
 <td style="text-align: right;">1000</td>
 <td style="text-align: right;">3 A</td>
-<td>Not supported in base scope</td>
+<td>Not open in base scope</td>
 </tr>
 </tbody>
 </table>
@@ -71,14 +71,17 @@ backends, measurements, triggers, and important limits.</p>
 identity when no model request is supplied. An explicitly selected model is an
 expected-model check: a mismatch fails before setup instead of unlocking another
 support scope. Dry-run and simulation may use the selected planning model.</p>
+<p><strong>Wiring safety:</strong> before selecting the 34461A 10 A current terminal, manually
+confirm that the physical leads are connected to that terminal; incorrect
+wiring can damage the hardware.</p>
 <h2 id="exact-scope-live-support">Exact-Scope Live Support</h2>
 <p>Live Product support is exact-scope based. Meters currently exposes one
 independently supported Product workflow, <code>start-trigger-record</code>. A live run is
 Product-open only when the detected model, workflow, exact transport/backend
 connection scope, measurement, trigger mode, and requested Custom acquisition
-features are supported together. Support
-does not transfer between USB/system-VISA, TCPIP/system-VISA, and
-TCPIP/pyvisa-py. Hard model/profile limits remain enforced.</p>
+features are supported together. Support does not transfer between
+USB/system-VISA, TCPIP/system-VISA, and TCPIP/PyVISA-py. Hard model/profile
+limits remain enforced.</p>
 <p>Requests outside the current Product-open matrix, including unknown models,
 unsupported connections or feature combinations, and hard safety limits, fail
 closed.</p>
@@ -87,6 +90,10 @@ guards only. The runtime driver/profile is selected from the connected
 instrument <code>*IDN?</code>. A selected/detected mismatch fails before instrument setup.
 Dry-run and simulator runs use the selected/no-hardware planning profile and
 do not query live hardware.</p>
+<p>In the matrix below, "Open on listed connections" for 34461A means open on
+each of USB/system-VISA, TCPIP/system-VISA, and TCPIP/PyVISA-py, and not on
+any other connection such as USB/PyVISA-py. For 34460A, open rows apply only
+to USB/system-VISA unless a row states otherwise.</p>
 <table>
 <thead>
 <tr>
@@ -98,71 +105,72 @@ do not query live hardware.</p>
 <tbody>
 <tr>
 <td>Immediate DC/AC voltage/current</td>
-<td>Open</td>
+<td>Open on listed connections</td>
 <td>Open on USB/system-VISA</td>
 </tr>
 <tr>
 <td>2W/4W resistance</td>
-<td>Open</td>
+<td>Open on listed connections</td>
 <td>Open on USB/system-VISA</td>
 </tr>
 <tr>
 <td>Software trigger/timer</td>
-<td>Open</td>
+<td>Open on listed connections</td>
 <td>Open on USB/system-VISA</td>
 </tr>
 <tr>
 <td>Custom buffered workflows</td>
-<td>Open on the connections listed below</td>
+<td>Open on listed connections</td>
 <td>Open on USB/system-VISA, limited by 1000-reading memory</td>
 </tr>
 <tr>
 <td>Frequency</td>
-<td>Open</td>
+<td>Open on listed connections</td>
 <td>Open on USB/system-VISA</td>
 </tr>
 <tr>
 <td>Period</td>
-<td>Open, no Period timeout option</td>
-<td>Open, no Period timeout option</td>
+<td>Open on listed connections, no Period timeout option</td>
+<td>Open on USB/system-VISA, no Period timeout option</td>
 </tr>
 <tr>
 <td>External simple/custom</td>
-<td>Open</td>
+<td>Open on listed connections</td>
 <td>Not open in base 34460A profile</td>
 </tr>
 <tr>
 <td>DCV Ratio</td>
-<td>Open</td>
+<td>Open on listed connections</td>
 <td>Open only on USB/system-VISA</td>
 </tr>
 <tr>
 <td>10 A / current-terminal</td>
-<td>Open with operator-confirmed wiring</td>
-<td>Not supported</td>
+<td>Open on listed connections with operator-confirmed wiring</td>
+<td>Not open</td>
 </tr>
 <tr>
-<td>Buffer drain above profile memory</td>
-<td>Up to 10000 readings</td>
-<td>Not supported above 1000</td>
+<td>Buffer drain limit</td>
+<td>Up to 10000 readings (reading-memory limit)</td>
+<td>Up to 1000 readings (reading-memory limit); not open above 1000</td>
 </tr>
 <tr>
-<td>LAN/TCPIP with system VISA</td>
-<td>Open for 34461A</td>
-<td>Not currently supported</td>
+<td>TCPIP with system VISA</td>
+<td>Open</td>
+<td>Not open</td>
 </tr>
 <tr>
-<td>LAN/TCPIP with pyvisa-py <code>@py</code></td>
-<td>Open for 34461A in CLI, WebUI, and Desktop</td>
-<td>Not currently supported</td>
+<td>TCPIP with PyVISA-py <code>@py</code></td>
+<td>Open in CLI, WebUI, and Desktop</td>
+<td>Not open</td>
 </tr>
 </tbody>
 </table>
 <h3 id="exact-scope-details">Exact-Scope Details</h3>
 <ul>
-<li><strong>Wiring Safety &amp; 10 A Path</strong>: Selecting the 10 A current terminal requires manual operator confirmation of physical lead wiring to prevent hardware damage.</li>
-<li><strong>Reading Memory Limits</strong>: 34461A custom runs above 10,000 readings and 34460A custom runs above 1,000 readings require explicit overflow-risk acknowledgement. Buffer drain remains capped at the model reading-memory limit.</li>
-<li><strong>Fail-Closed Policy</strong>: Any model, transport, backend, measurement, or trigger combination not explicitly marked as open in the matrix above is unsupported and fails closed.</li>
+<li><strong>Reading memory</strong>: overflow-risk acknowledgement and the buffer-drain cap
+  are defined once in <a href="#reading-memory">Reading Memory</a> below.</li>
+<li><strong>Fail-closed policy</strong>: combinations not marked open above are unsupported;
+  see <a href="#unsupported-scope">Unsupported Scope</a>.</li>
 </ul>
 <h3 id="custom-acquisition">Custom Acquisition</h3>
 <p>Custom acquisition is Product-open for these exact connection scopes:</p>
@@ -207,10 +215,10 @@ Monitor or Stop-on-Overflow. 34460A TCPIP with either System VISA or PyVISA-py
 remains unavailable in Product mode, including Custom acquisition.
 Streaming uses the same workflow and exact-scope support rules.</p>
 <p>Infinite Custom requires an explicit overflow-risk acknowledgement and a sample
-count. Finite runs above the model reading-memory limit also require that
-acknowledgement. It does not increase the buffer-drain limit. Monitor observes
-overflow; Stop-on-Overflow requests a stop when overflow is detected. Neither
-option guarantees loss-free acquisition.</p>
+count; the acknowledgement does not increase the buffer-drain limit (see
+<a href="#reading-memory">Reading Memory</a>). Monitor observes overflow;
+Stop-on-Overflow requests a stop when overflow is detected. Neither option
+guarantees loss-free acquisition.</p>
 <h2 id="visa-backend-support">VISA Backend Support</h2>
 <p>VISA backend support is part of the exact connection scope, not a model
 capability. Normal Product operation uses the computer System VISA runtime
@@ -243,20 +251,14 @@ profile order:</p>
 <li><code>resistance-4w</code></li>
 </ul>
 <p>Each supported measurement has the model-specific ranges and limits listed in
-the table below.</p>
+the two tables below: range choices first, then measurement options.</p>
 <table>
 <thead>
 <tr>
 <th>Measurement</th>
 <th>34461A range choices</th>
 <th>34460A range choices</th>
-<th>NPLC choices</th>
-<th>AC filter</th>
-<th>Gate time</th>
-<th>Frequency timeout</th>
 <th>Current terminal</th>
-<th>DCV input Z</th>
-<th>Auto Zero</th>
 </tr>
 </thead>
 <tbody>
@@ -264,20 +266,83 @@ the table below.</p>
 <td><code>current-dc</code></td>
 <td>0.0001, 0.001, 0.01, 0.1, 1, 3, 10 A</td>
 <td>0.0001, 0.001, 0.01, 0.1, 1, 3 A</td>
-<td>0.02, 0.2, 1, 10, 100</td>
-<td>none</td>
-<td>none</td>
-<td>none</td>
 <td>34461A: 3, 10; 34460A: none</td>
-<td>none</td>
-<td>on, off, once</td>
 </tr>
 <tr>
 <td><code>voltage-dc</code></td>
 <td>0.1, 1, 10, 100, 1000 V</td>
 <td>same as 34461A</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>voltage-dc-ratio</code></td>
+<td>0.1, 1, 10, 100, 1000 V</td>
+<td>same as 34461A</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>current-ac</code></td>
+<td>0.0001, 0.001, 0.01, 0.1, 1, 3, 10 A</td>
+<td>0.0001, 0.001, 0.01, 0.1, 1, 3 A</td>
+<td>34461A: 3, 10; 34460A: none</td>
+</tr>
+<tr>
+<td><code>voltage-ac</code></td>
+<td>0.1, 1, 10, 100, 750 V</td>
+<td>same as 34461A</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>frequency</code></td>
+<td>0.1, 1, 10, 100, 750 V</td>
+<td>same as 34461A</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>period</code></td>
+<td>0.1, 1, 10, 100, 750 V</td>
+<td>same as 34461A</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>resistance-2w</code></td>
+<td>100, 1000, 10000, 100000, 1000000, 10000000, 100000000 Ohm</td>
+<td>same as 34461A</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>resistance-4w</code></td>
+<td>100, 1000, 10000, 100000, 1000000, 10000000, 100000000 Ohm</td>
+<td>same as 34461A</td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Measurement</th>
+<th>NPLC choices</th>
+<th>AC filter</th>
+<th>Gate time</th>
+<th>Frequency timeout</th>
+<th>DCV input Z</th>
+<th>Auto Zero</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>current-dc</code></td>
 <td>0.02, 0.2, 1, 10, 100</td>
 <td>none</td>
+<td>none</td>
+<td>none</td>
+<td>none</td>
+<td>on, off, once</td>
+</tr>
+<tr>
+<td><code>voltage-dc</code></td>
+<td>0.02, 0.2, 1, 10, 100</td>
 <td>none</td>
 <td>none</td>
 <td>none</td>
@@ -286,10 +351,7 @@ the table below.</p>
 </tr>
 <tr>
 <td><code>voltage-dc-ratio</code></td>
-<td>0.1, 1, 10, 100, 1000 V</td>
-<td>same as 34461A</td>
 <td>0.02, 0.2, 1, 10, 100</td>
-<td>none</td>
 <td>none</td>
 <td>none</td>
 <td>none</td>
@@ -298,23 +360,17 @@ the table below.</p>
 </tr>
 <tr>
 <td><code>current-ac</code></td>
-<td>0.0001, 0.001, 0.01, 0.1, 1, 3, 10 A</td>
-<td>0.0001, 0.001, 0.01, 0.1, 1, 3 A</td>
 <td>none</td>
 <td>3, 20, 200 Hz</td>
 <td>none</td>
 <td>none</td>
-<td>34461A: 3, 10; 34460A: none</td>
 <td>none</td>
 <td>none</td>
 </tr>
 <tr>
 <td><code>voltage-ac</code></td>
-<td>0.1, 1, 10, 100, 750 V</td>
-<td>same as 34461A</td>
 <td>none</td>
 <td>3, 20, 200 Hz</td>
-<td>none</td>
 <td>none</td>
 <td>none</td>
 <td>none</td>
@@ -322,34 +378,25 @@ the table below.</p>
 </tr>
 <tr>
 <td><code>frequency</code></td>
-<td>0.1, 1, 10, 100, 750 V</td>
-<td>same as 34461A</td>
 <td>none</td>
 <td>3, 20, 200 Hz; default 20</td>
 <td>0.01, 0.1, 1 s; default 0.1</td>
 <td>auto, 1s; default auto</td>
 <td>none</td>
 <td>none</td>
-<td>none</td>
 </tr>
 <tr>
 <td><code>period</code></td>
-<td>0.1, 1, 10, 100, 750 V</td>
-<td>same as 34461A</td>
 <td>none</td>
 <td>3, 20, 200 Hz; default 20</td>
 <td>0.01, 0.1, 1 s; default 0.1</td>
 <td>none</td>
 <td>none</td>
 <td>none</td>
-<td>none</td>
 </tr>
 <tr>
 <td><code>resistance-2w</code></td>
-<td>100, 1000, 10000, 100000, 1000000, 10000000, 100000000 Ohm</td>
-<td>same as 34461A</td>
 <td>0.02, 0.2, 1, 10, 100</td>
-<td>none</td>
 <td>none</td>
 <td>none</td>
 <td>none</td>
@@ -358,10 +405,7 @@ the table below.</p>
 </tr>
 <tr>
 <td><code>resistance-4w</code></td>
-<td>100, 1000, 10000, 100000, 1000000, 10000000, 100000000 Ohm</td>
-<td>same as 34461A</td>
 <td>0.02, 0.2, 1, 10, 100</td>
-<td>none</td>
 <td>none</td>
 <td>none</td>
 <td>none</td>
@@ -409,6 +453,8 @@ damage. The 34460A current profiles support up to 3 A only and do not expose a
 <li>software-custom</li>
 </ul>
 <p>The 34460A base scope does not support external trigger modes because LAN/LXI/external trigger capability is optional on that model.</p>
+<p>"Software timer" is the timer-interval option of the Software trigger mode,
+not a separate trigger mode; the trigger-mode value remains <code>software</code>.</p>
 <h2 id="reading-memory">Reading Memory</h2>
 <p>Custom runs compare the requested reading count with the model reading-memory limit.</p>
 <ul>

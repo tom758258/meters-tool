@@ -7,29 +7,24 @@ For release notes, use the package changelog. For Core API and ownership rules,
 use the Core integration guide. Keep this guide focused on durable public
 WebUI behavior and integration boundaries.
 
-The [WebUI Localization Contract](localization-contract.md) defines the
-localization of browser presentation. The WebUI uses a dependency-free locale
-runtime with English fallback, English / Traditional Chinese catalogs, static
-and dynamic browser presentation, and safe named interpolation. The permanent
-top-right globe-and-text button switches between English and Traditional
-Chinese. A valid saved locale takes precedence over browser detection and
-English fallback; manual choices use the `meters-tool.webui.locale` storage key.
-Switching updates the page immediately without reload or runtime/API requests
-and re-renders from cached state while preserving form values, active runs,
-panels, status logs, Live samples, chart settings, resource metadata, and
-support summaries. Unknown Core/backend/status diagnostics, raw status JSON,
-sample metadata, and schemas remain raw. Core, HTTP API endpoints and status
-codes, existing response fields, form values, support policy, instrument
-runtime, and JSON/JSONL schemas remain unchanged; CSV adds Data/Full formats and optional time columns. Traditional Chinese
-catalog terminology and browser presentation use the shared label layout.
+The [WebUI Localization Contract](localization-contract.md) defines browser
+localization: English / Traditional Chinese catalogs with English fallback,
+immediate switching without reload, and raw diagnostics preserved. Details are
+in [Browser Language](#browser-language) below and in the contract; Core, the
+HTTP API, form values, support policy, and JSON/JSONL schemas are unchanged by
+locale.
 
 ## Quick navigation
 
+- [Execution modes](#execution-modes)
+- [Desktop host](#private-desktop-host-integration)
+- [Language and Help](#browser-language)
 - [Resource scanning](#resource-scanning)
 - [Measurement modes](#measurement-modes)
 - [Trigger modes](#trigger-modes)
 - [Live data](#live-data)
 - [CSV output](#csv-output-select-and-open-csv)
+- [Diagnostics](#diagnostics)
 - [HTTP API](#http-api-summary)
 - [Troubleshooting](#troubleshooting)
 
@@ -44,7 +39,10 @@ The WebUI owns:
 - FastAPI route shape in `src/meters_tool_webui/web_ui.py`.
 - Browser-facing request and response serialization.
 - Live data display state derived from Core sample events.
-- Resource scanning display.
+- Resource scanning display and the Supported devices panel.
+- SCPI Error Queue diagnostics presentation.
+- Bundled Help serving, browser language, and theme presentation.
+- Private Desktop host integration (`_desktop_host.py`, `_desktop.py`).
 - Open CSV behavior.
 - Start, Trigger, Stop, and SSE status streaming with fallback polling UI behavior.
 
@@ -206,10 +204,16 @@ from `9000` through `9099`. `--auto-port` without `--port` uses the default
 starting port. Searches near `65535` stop at the legal port limit.
 
 The port controls remain hidden during normal startup. After the browser opens,
-the launcher shows only the running URL and `Quit`. The full port window appears
-only when all automatic candidates are unavailable; a candidate is unavailable
-when it is occupied or when the system refuses to bind it. Each manual
-Start/Retry then tries only the entered port once.
+the launcher shows only the running URL and `Quit`. Automatic search skips only
+candidates that are already occupied or whose bind is refused for permission
+reasons; any other bind error ends startup immediately with a `Start failed`
+message instead of trying the next port. The full port window appears only when
+all automatic candidates are skipped that way. It shows a
+`Use default port 8767` checkbox (re-checking it resets the port to `8767`), the
+URL, `Start`, and `Quit`. Each manual Start/Retry then tries only the entered
+port once and keeps the window open on failure. A fixed `--port` that conflicts,
+or hits a non-retryable bind error, shows the error and then the launcher exits
+and its window closes; relaunch it with a different port.
 
 Open:
 
@@ -232,27 +236,24 @@ The current WebUI layout is a direct acquisition console, not a landing page.
 
 Main areas:
 
-- Header: `Meters Tool` and `Local acquisition console`.
-- Top-right toolbar: language, theme, and `Help` controls.
-- Device / Resource row: `VISA resource`, `Live resource`, `Scan Device`, a
-  `Supported devices` list, and a `Device options` gear for execution mode, the
-  model selector, and model support summary. The row starts expanded and can
-  collapse to a resource/model summary that includes the selected execution
-  mode.
-- The Expected model selector defaults to `Auto-detect`, which uses the
-  connected instrument IDN at Start. Explicit `Require 34460A` or
-  `Require 34461A` choices still read IDN and start only when it matches. The
-  detected IDN-selected profile remains the live runtime profile.
-- The model support summary displays validation status, open workflow groups,
-  model limits, and transport/backend scope status from `/api/capabilities`.
-  This is operator-facing visibility only; Core still rejects unsupported
-  direct backend submissions through the support policy and runner final gate.
-- Status strip: `State`, `Sample`, `Errors`, and `CSV`.
-- Action buttons: `Start`, `Trigger`, `Stop`, and `Open CSV`.
-- Collapsible setup panels for device/resource setup, run configuration,
-  output settings, measurement settings, trigger settings, Live data, and status details.
-- Live data panel with latest value, sample time, trigger source, trend chart,
-  statistics, recent sample table, and selected-sample metadata.
+| Area | Contents |
+| --- | --- |
+| Header | `Meters Tool` and `Unofficial Tool` (with version when known) |
+| Top-right toolbar | `Appearance`, `Language`, and `Help` controls |
+| Device / Resource | `VISA resource`, `Live resource`, `Scan Device`, a `Supported devices` list, and a `Device options` gear for execution mode, the model selector, and model support summary. Starts expanded; can collapse to a resource/model summary that includes the selected execution mode |
+| Status strip | `State`, `Sample`, `Errors`, `Overflow`, and `Data integrity` (the CSV status field stays in status data, hidden) |
+| Action buttons | `Start`, `Trigger`, `Stop`, and `Open CSV` |
+| Collapsible setup panels | Four panels: `Run Setup`, `Output Settings`, `Measurement options`, and `Trigger options` |
+| Live data and Status | Fixed panels (Live data has sub-section toggles; Status has `Show Details`), with latest value, sample time, trigger source, trend chart, statistics, recent sample table, and selected-sample metadata |
+
+The Expected model selector defaults to `Auto-detect`, which uses the connected
+instrument IDN at Start. Explicit `Require 34460A` or `Require 34461A` choices
+still read IDN and start only when it matches; the detected IDN-selected
+profile remains the live runtime profile. The model support summary displays
+validation status, open workflow groups, model limits, and transport/backend
+scope status from `/api/capabilities`. This is operator-facing visibility only;
+Core still rejects unsupported direct backend submissions through the support
+policy and runner final gate.
 
 The `Supported devices` button opens a compact WebUI connection list. It displays the connections currently supported by the WebUI (derived from Core capability metadata). For the operator-facing connection list, see the [WebUI / Desktop User Guide](USER_GUIDE.md); for full model capabilities and exact product support policy, see [Supported Models](../core/supported-models.md).
 
@@ -293,34 +294,31 @@ depend on an external documentation website.
 
 `Device options` provides three page-local execution modes:
 
-- `Real` is the default on every page load. It keeps the existing VISA resource,
-  scan, IDN preflight, support-policy, acquisition, trigger, CSV, Stop, and
-  cleanup behavior.
-- `Simulate` requires an explicit 34460A or 34461A model and runs the complete
-  acquisition runtime with the deterministic Core simulator. It does not scan,
-  open, query, or send commands to a real VISA resource. Simulated samples use
-  the normal status and event path, so latest value, chart, statistics, recent
-  samples, Stop, and normal CSV behavior remain available.
-- `Dry-run` requires an explicit 34460A or 34461A planning model and builds a
-  Core execution plan only. It creates no active run, performs no acquisition
-  or real VISA I/O, and produces no Live data samples. The plan appears in
-  Status details, including SCPI commands, read path, cleanup steps, and option
-  summary. Starting a preview clears stale Live data from an earlier run.
+| Mode | Connection | Output |
+| --- | --- | --- |
+| `Real` (default on every page load) | Configured VISA resource, scan, IDN preflight, support policy, cleanup | Acquisition, trigger, CSV, Stop |
+| `Simulate` | Explicit 34460A or 34461A model; deterministic Core simulator; never scans, opens, queries, or commands a real VISA resource | Complete runtime: latest value, chart, statistics, recent samples, Stop, normal CSV |
+| `Dry-run` | Explicit 34460A or 34461A planning model; no active run, acquisition, or real VISA I/O | Core execution plan in Status details (SCPI commands, read path, cleanup steps, option summary); starting a preview clears stale Live data |
 
 Execution mode is not stored in local storage, cookies, or another persistent
-setting. It cannot be changed while a Start or Preview request is pending or a
-run is active. Reloading the page returns to `Real`. Neither simulation nor
+setting. It cannot be changed while a Start, Preview, or Error Queue request is
+pending or a run is active. Reloading the page returns to `Real`. Neither simulation nor
 dry-run results are evidence of successful live-hardware validation.
 
 ## Basic Workflow
+
+Before a live run, make sure no other Meters CLI, WebUI, logger, test process,
+or external VISA application controls the same instrument; see
+[Safety Rules](#safety-rules).
 
 1. Start the WebUI server.
 2. Open `http://127.0.0.1:8767/`.
 3. Enter a VISA resource manually or click `Scan Device`.
 4. Leave `Expected model` in `Device options` on Auto-detect unless you need to
    require 34460A or 34461A, then select measurement and trigger settings.
-5. Keep low-risk defaults for first contact with a real instrument:
-   Auto Range on, immediate trigger, and a small `max_samples` value.
+5. For first contact with a real instrument, keep `Auto range` on, explicitly
+   select `Immediate` (the default trigger mode is `Software`), and set a small
+   `max_samples` value.
 6. Click `Start`.
 7. Watch the status strip and Live data panel.
 8. For manual software trigger modes, click `Trigger` when ready.
@@ -371,18 +369,14 @@ WebUI and Desktop expose System VISA (default) and bundled PyVISA-py (`@py`) in 
 | LAN/TCPIP / PyVISA-py (`@py`) | Not open | Open |
 | USB / PyVISA-py (`@py`) | Not open | Not open |
 
-This is a connection summary only. Exact model, measurement, trigger and feature support is governed by [Supported Models](../core/supported-models.md). Other combinations remain closed.
+This is a connection summary only. Exact model, measurement, trigger and feature support is governed by [Supported Models](../core/supported-models.md). Other combinations remain closed. In particular, on USB / System VISA the 34460A opens all nine measurements (including `voltage-dc-ratio`) and the non-external trigger modes; every other 34460A connection, and USB / PyVISA-py for both models, stays closed.
 
 ### API parameters and metadata
 
-| Endpoint | Optional `visa_library` location |
+| Item | Behavior |
 | --- | --- |
-| `GET /api/resources` | Query |
-| `POST /api/runs` | Payload |
-| `POST /api/plan` | Payload |
-
-| Selector | Behavior |
-| --- | --- |
+| `GET /api/resources` | Optional `visa_library` in the query |
+| `POST /api/runs`, `POST /api/plan`, `POST /api/diagnostics/error-queue` | Optional `visa_library` in the payload |
 | Unset, `null`, or empty | System VISA |
 | `@py` | PyVISA-py |
 | Other values | HTTP 422 |
@@ -397,7 +391,7 @@ Changing the communication backend:
 - Clears the resource address.
 - Recalculates feature availability.
 
-The selector is locked during pending Start/Preview and active runs. Simulation and Dry-run remain hardware-free and retain their planning-model behavior.
+The selector is locked during pending Start/Preview/Error Queue requests and active runs. Simulation and Dry-run remain hardware-free and retain their planning-model behavior.
 
 The `Supported devices` panel's independent segmented control filters only the Model and Connections metadata. Opening it initializes the filter from the selected communication backend; it does not alter the run form's `visa_library`.
 
@@ -515,17 +509,7 @@ runner final gate remain the safety boundary for WebUI backend submissions.
 Backend selection does not change Expected model semantics or the Core final
 support gate. `@bt` and all other WebUI backend selectors remain unsupported.
 
-Currently surfaced measurement modes include:
-
-- `current-dc`
-- `voltage-dc`
-- `voltage-dc-ratio`
-- `current-ac`
-- `voltage-ac`
-- `frequency`
-- `period`
-- `resistance-2w`
-- `resistance-4w`
+Currently surfaced measurement modes: `current-dc`, `voltage-dc`, `voltage-dc-ratio`, `current-ac`, `voltage-ac`, `frequency`, `period`, `resistance-2w`, `resistance-4w`.
 
 The frontend must not invent measurement options. It should populate choices,
 defaults, ranges, NPLC options, AC bandwidth/filter options, Frequency/Period
@@ -548,9 +532,10 @@ Measurement-specific UI behavior:
 - With the 34460A profile selected, current ranges exclude 10 A and current
   terminal selection is hidden because the base 34460A profile has no 10 A
   terminal/path. Custom-mode reading memory is limited to 1000 readings.
-- With the 34460A profile selected, `voltage-dc-ratio` availability depends on
-  registered Product-open support scopes (see [Supported Models](../core/supported-models.md)).
-  Backend/transport availability is derived from Core support metadata.
+- With the 34460A profile selected, `voltage-dc-ratio` is Product-open only on
+  USB / System VISA (see [Supported Models](../core/supported-models.md));
+  other connections stay closed. Backend/transport availability is derived
+  from Core support metadata.
 - DCV Input Z appears only for `voltage-dc` and `voltage-dc-ratio`.
 - VM Comp remains a measurement option where supported by Core.
 - Auto Zero Once is available for supported DC/resistance measurements through
@@ -560,14 +545,7 @@ Measurement-specific UI behavior:
 
 Trigger options are also loaded from `/api/capabilities`.
 
-Currently surfaced trigger modes include:
-
-- `immediate`
-- `software`
-- `external`
-- `immediate-custom`
-- `software-custom`
-- `external-custom`
+Currently surfaced trigger modes: `immediate`, `software`, `external`, `immediate-custom`, `software-custom`, `external-custom`.
 
 The exact list is profile-specific. The 34460A base profile hides `external`
 and `external-custom` because LAN/LXI/external trigger capability is optional
@@ -669,19 +647,10 @@ The status response includes Live data fields owned by the WebUI:
 
 The sample window is bounded to the latest 5000 samples.
 
-Sample fields include:
-
-- `sequence`
-- `timestamp_utc_plus_8`
-- `measurement_type`
-- `value`
-- `unit`
-- `trigger_id`
-- `trigger_source`
-- `trigger_metadata`
-- `measurement_metadata`
-- `resource_id`
-- `status`
+Sample fields: identity and time (`sequence`, `timestamp_utc_plus_8`,
+`resource_id`, `status`), reading (`measurement_type`, `value`, `unit`), and
+metadata (`trigger_id`, `trigger_source`, `trigger_metadata`,
+`measurement_metadata`).
 
 Live data is derived from Core `sample` events emitted by `run_start_session()`.
 The WebUI must not perform extra VISA reads or read the CSV file to update the
@@ -690,7 +659,7 @@ live panel.
 Stopped runs keep the latest sample window for operator review. Starting a new
 run creates a fresh sample window.
 
-The browser-side trend chart has three frontend-only scale modes:
+The browser-side trend chart has four frontend-only scale modes:
 
 - `Auto deviation` is the default and preserves the original chart behavior.
   It keeps the first numeric sample in a run as the baseline and rescales on
@@ -701,7 +670,12 @@ The browser-side trend chart has three frontend-only scale modes:
   edges.
 - `Manual span` keeps the first numeric sample as the center and uses the
   operator-entered positive raw-unit span as a fixed `baseline +/- span` range.
-  Values outside that range are clamped to the chart boundary.
+  Values outside that range are clamped to the chart boundary, with no separate
+  clipped indicator.
+- `Range step` keeps the first numeric sample as the baseline and uses the
+  selected manual Range as a fixed `baseline +/- Range` range, clamping values
+  outside it. It is available only when `Auto range` is off and a manual Range
+  is selected.
 
 These modes affect only chart display, not raw sample values, statistics, CSV
 output, API sample payloads, instrument settings, or SCPI commands. The chart
@@ -712,7 +686,8 @@ scale controls are not included in `POST /api/runs`.
 The expanded `Output Settings` panel follows `Run Setup` and keeps its CSV
 checkbox, path and Select button. The default CSV layout is `data`:
 `timestamp_utc_plus_8,value,unit`. Choose `full` for the previous ten-column
-metadata-rich layout. Independent Elapsed and sample interval checkboxes append
+metadata-rich layout:
+`timestamp_utc_plus_8,measurement_type,value,unit,trigger_id,trigger_source,trigger_metadata,measurement_metadata,resource_id,status`. Independent Elapsed and sample interval checkboxes append
 `elapsed_s` and `delta_t_s`, each in seconds with three decimals. Elapsed
 starts at the first CSV row. The first interval is blank. Buffered rows from
 one PC fetch share a single writer-arrival timestamp; subsequent rows in the
@@ -804,6 +779,20 @@ Frontend behavior:
 - Enabled when the run is inactive and `csv_path` is present.
 - Appends success and failure messages to the Status log.
 
+## Diagnostics
+
+`POST /api/diagnostics/error-queue` reads the SCPI error queue. The request
+fields are `resource`, `visa_library`, `instrument_model`, `max_reads`
+(default 20), and `mode` (`real`, `simulate`, or `dry-run`). `real` requires a
+VISA resource and a Product-open connection; `simulate` reads a simulated queue
+for an explicit supported model; `dry-run` returns the planned result without
+connecting. The response carries `mode`, `model`, `max_reads`, `reads`,
+`termination` (`no_error`, `max_reads`, `dry_run`, or `failed`),
+`queue_cleared`, and `errors` (each with `code` and `message`). If reading
+fails after some errors were collected, the error response also carries
+`partial_result` with the same fields for the errors already read. Each query
+removes one queued error, so reading consumes the queue.
+
 ## HTTP API Summary
 
 The browser-facing API surface is:
@@ -830,6 +819,9 @@ The browser-facing API surface is:
 - `POST /api/runs/current/open-csv`: opens the latest completed CSV.
 - `POST /api/csv/select-folder`: opens a local folder picker and returns a
   timestamped CSV path for the existing CSV input.
+- `POST /api/diagnostics/error-queue`: reads the SCPI error queue (see
+  [Diagnostics](#diagnostics)).
+- `GET /help/` and the `/help` static mount: serve the bundled offline Help.
 
 Do not rename, remove, or repurpose these endpoints without updating frontend
 code, tests, and documentation together.
@@ -840,35 +832,15 @@ do not embed the full run status.
 
 ## Frontend Payload Fields
 
-Important fields sent by the WebUI include:
+Fields sent by the WebUI, grouped by purpose. Null values are omitted, and
+mode-specific fields are sent only in the modes that use them:
 
-- `resource`
-- `instrument_model`
-- `csv`
-- `timeout_ms`
-- `trigger_timeout_ms`
-- `trigger_mode`
-- `measurement`
-- `nplc`
-- `auto_zero`
-- `auto_range`
-- `measurement_range`
-- `dcv_input_impedance`
-- `vm_comp_slope`
-- `max_samples`
-- `timer_interval_s`
-- `trigger_count`
-- `sample_count`
-- `buffer_drain_size`
-- `allow_buffer_overflow_risk`
-- `hw_trigger_slope`
-- `hw_trigger_delay_s`
-- `sw_min_interval_ms`
-- `sw_queue_max`
-- `ac_bandwidth_hz`
-- `gate_time_s`
-- `freq_period_timeout`
-- `current_terminal`
+| Group | Fields |
+| --- | --- |
+| Connection / execution | `resource`, `instrument_model`, `visa_library`, `simulate` (Simulate only; Dry-run instead posts the same payload shape to `/api/plan` without `simulate`) |
+| CSV output | `csv_enabled`, `csv`, `csv_format`, `csv_time_columns` |
+| Run / measurement | `timeout_ms`, `trigger_timeout_ms`, `trigger_mode`, `measurement`, `nplc`, `auto_zero`, `auto_range`, `measurement_range`, `dcv_input_impedance`, `vm_comp_slope`, `ac_bandwidth_hz`, `gate_time_s`, `freq_period_timeout`, `current_terminal` |
+| Trigger | `max_samples` (non-custom modes), `timer_interval_s` (`software`), `trigger_count`, `trigger_count_infinite`, `sample_count`, `buffer_drain_size`, `allow_buffer_overflow_risk`, `monitor_overflow`, `stop_on_overflow` (custom modes), `hw_trigger_slope`, `hw_trigger_delay_s` (external modes), `sw_min_interval_ms`, `sw_queue_max` (software-triggered modes) |
 
 Hidden controls must be disabled so stale values are not submitted from inactive
 modes.
@@ -890,23 +862,23 @@ automatic lock enforced by Meters Tool.
 
 Do not change any of the following without explicit user approval:
 
+SCPI and measurement settings:
+
 - SCPI commands or command ordering.
 - VISA timeout behavior.
-- Trigger wait strategy.
-- `TRIG:DEL`.
-- NPLC behavior.
-- Auto Zero behavior.
-- Auto Range behavior.
-- VM Comp behavior.
-- DCV Input Z behavior.
-- Stop behavior.
-- Release/local behavior.
-- Cleanup order.
-- Hardware trigger timeout handling.
+- `TRIG:DEL`, NPLC, Auto Zero, Auto range, VM Comp, and DCV Input Z behavior.
+
+Trigger behavior:
+
+- Trigger wait strategy and hardware trigger timeout handling.
 - Whether hardware-triggered reads use `FETC?`.
 - Whether software-triggered or immediate reads use `READ?`.
 
-For first real-instrument smoke tests, use low-risk immediate mode, Auto Range
+Stop and cleanup:
+
+- Stop behavior, release/local behavior, and cleanup order.
+
+For first real-instrument smoke tests, use low-risk immediate mode, Auto range
 on, and a small bounded sample count.
 
 ## Development Boundaries
@@ -917,10 +889,15 @@ Preferred WebUI frontend files:
 - `src/meters_tool_webui/static/styles.css`
 - `src/meters_tool_webui/static/*.js`
 
-Backend adapter file:
+Backend adapter files:
 
-- `src/meters_tool_webui/web_ui.py`
-- `src/meters_tool_webui/launcher.py`
+- `src/meters_tool_webui/web_ui.py` (routes)
+- `src/meters_tool_webui/_run_manager.py` (run lifecycle and request models)
+- `src/meters_tool_webui/_web_payloads.py` (capabilities/status payloads)
+- `src/meters_tool_webui/_run_request.py` (request normalization)
+- `src/meters_tool_webui/_desktop_host.py` and `_desktop.py` (Desktop host,
+  native folder picker, Open CSV)
+- `src/meters_tool_webui/launcher.py` (Browser WebUI launcher)
 
 Do not change root package metadata in `pyproject.toml` without explicit user
 approval. Package name, version, dependencies, console scripts, build system,
@@ -936,12 +913,15 @@ Wrapper is missing:
 
 Port is already in use:
 
-- The default launcher mode automatically tries the next port, whether the
-  owner is another Meters Tool WebUI or an unrelated service. A port that the
-  system also refuses to bind is skipped the same way.
-- A fixed `--port` is tried once and reports an error if occupied.
-- If all automatic candidates are unavailable, enter another legal port in the
-  fallback window and select Start. Each manual retry tries only that port.
+- The default launcher mode automatically tries the next port when a candidate
+  is occupied (by another Meters Tool WebUI or an unrelated service) or its
+  bind is refused for permission reasons. Any other bind error ends startup
+  immediately with `Start failed`.
+- A fixed `--port` is tried once; on conflict it shows the error and the
+  launcher exits and its window closes. Relaunch with a different port.
+- If all automatic candidates are skipped, enter another legal port in the
+  fallback window and select Start. Each manual retry tries only that port and
+  keeps the window open on failure.
 - For the console server, choose another port, for example `--port 8768`, or
   stop the existing listening process.
 
@@ -956,7 +936,7 @@ Scan finds no live resources:
 - Confirm VISA drivers are installed and the resource appears outside the app.
 - Try entering the known VISA resource manually.
 - Before live acquisition, start with a low-risk immediate-mode smoke test,
-  Auto Range on, and `max_samples=1`.
+  Auto range on, and `max_samples=1`.
 
 Open CSV is disabled:
 
@@ -986,4 +966,12 @@ Live panel has no samples:
 - [WebUI README](README.md): this WebUI behavior, API, and integration guide.
 - [WebUI Change Rules](web-ui-change-rules.md): maintainer and agent-facing
   rules for UI changes.
+- [WebUI Localization Contract](localization-contract.md): browser
+  localization ownership, namespaces, and inventory.
+- [Supported Models](../core/supported-models.md): exact model, connection,
+  measurement, and trigger support.
+- [Documentation Style](../documentation-style.md): documentation structure
+  and UI terminology rules.
+- [Help maintenance](../help/README.md): how bundled offline Help is
+  regenerated from source documents.
 - [Changelog](../../CHANGELOG.md): project release notes.

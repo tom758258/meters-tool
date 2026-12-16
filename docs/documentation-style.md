@@ -22,9 +22,23 @@ Write for the reader's task. Preserve precise information rather than shortening
 
 ## UI terminology
 
-Use the current [English catalog](../src/meters_tool_webui/static/locale_en.js), [Traditional Chinese catalog](../src/meters_tool_webui/static/locale_zh_tw.js), and actual control bindings as the source of truth. In the Traditional Chinese WebUI / Desktop user guide, use the actual Traditional Chinese label followed by the English label in parentheses, especially in tables, procedures, control paths and first mentions within a section. Other Traditional Chinese guides retain their existing English-first convention. Later prose may use the Chinese label alone. If the localized label already contains the English or canonical token, avoid duplicating it unnecessarily.
-
-Distinguish UI labels from canonical values. For example, the trigger option 立即自訂（Immediate custom） uses the value `immediate-custom`. Keep command flags, API and JSON/CSV fields, SCPI commands, raw diagnostics, model IDs and units unchanged. Keep names that are not localized (including Windows Launcher controls) as displayed; explain their meaning if needed. Do not maintain a second translation catalog in documentation. See [Localization Contract](webui/localization-contract.md).
+- **Authority:** use the current [English catalog](../src/meters_tool_webui/static/locale_en.js),
+  [Traditional Chinese catalog](../src/meters_tool_webui/static/locale_zh_tw.js), and actual
+  control bindings as the source of truth. Do not maintain a second translation
+  catalog in documentation. See [Localization Contract](webui/localization-contract.md).
+- **Label form:** in the Traditional Chinese WebUI / Desktop user guide, use the
+  actual Traditional Chinese label followed by the English label in
+  parentheses, especially in tables, procedures, control paths, and first
+  mentions within a section. Other Traditional Chinese guides retain their
+  existing English-first convention. Later prose may use the Chinese label
+  alone. If the localized label already contains the English or canonical
+  token, avoid duplicating it unnecessarily.
+- **Machine values are not translated:** distinguish UI labels from canonical
+  values. For example, the trigger option 立即自訂（Immediate custom） uses the
+  value `immediate-custom`. Keep command flags, API and JSON/CSV fields, SCPI
+  commands, raw diagnostics, model IDs, and units unchanged. Keep names that
+  are not localized (including Windows Launcher controls) as displayed;
+  explain their meaning if needed.
 
 ## Review and synchronize
 

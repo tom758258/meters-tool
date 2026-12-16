@@ -22,15 +22,20 @@
 - [Meters 協調器工作流程](../contracts/meters-orchestrator-workflows.md) - 用於 Agent 和自動化的 Meters 子行程範例。
 - [Meters Worker 合約](../contracts/meters-worker-contract.md) - 用於 Agent 和協調器的 Meters 工作器控制面、JSONL 與產物合約。
 
-適用於支援的數位萬用電表的 CLI 優先 Python 記錄器，支援透過 VISA 進行 DC/AC 電流、DC/AC 電壓、DCV 比率、頻率、週期以及 2 線式或 4 線式電阻量測。
+適用於支援的數位萬用電表的 CLI 優先 Python 記錄器（下文將執行中的擷取程序稱為工作器），支援透過 VISA 進行 DC/AC 電流、DC/AC 電壓、DCV 比率、頻率、週期以及 2 線式或 4 線式電阻量測。
 它預設為每個擷取樣本記錄一列 CSV，並支援軟體、外接硬體、立即與自訂/緩衝觸發
 工作流程。CSV 可透過 `--no-csv` 停用。透過 `--timer-interval-s` 可在軟體模式中啟用軟體計時器擷取。
+
+術語：「實機（live）」指連接真實儀器，執行中的擷取程序稱為工作器，`*-custom` 模式即緩衝（buffered）擷取模式。
 
 對於標準操作人員的工作流程，請從 [CLI 使用者指南](USER_GUIDE.zh-TW.md) 開始。本 README 則將詳細的指令參考、JSON/JSONL 合約、範例及 CLI 特有的行為彙整於一處。
 
 ## 內建使用指南
 
-在預設瀏覽器中開啟隨附的離線 CLI 操作使用指南：
+在預設瀏覽器中開啟隨附的離線 CLI 操作使用指南。以下裸寫的 `meters-tool`
+假設已安裝環境且主控台指令在 `PATH` 中；source checkout 請使用
+`.\.venv\Scripts\meters-tool.exe`，解壓後的發行包資料夾請使用
+`.\meters-tool.exe`：
 
 ```powershell
 meters-tool user-guide
@@ -76,7 +81,7 @@ Python 整合應從 `meters_tool_core` 或 `meters_tool_core.*` 匯入共享的 
 - 當 Start 必須要求 34461A IDN 相符時，請選擇 `--model 34461A`。明確的實機不符會在 setup SCPI 之前失敗。型號名稱由 Core 設定檔邏輯進行標準化與驗證；未知的型號驗證會失敗，並列出支援的型號。
 - 實機產品支援具備功能感知與範圍精確性；確切的型號、傳輸與功能支援矩陣請參閱 [支援型號](../core/supported-models.zh-TW.md)。缺少的功能 metadata 會以預設關閉 (fail-closed) 處理，而非繼承其他範圍的支援。
 - 34460A 的最大讀值速率低於 34461A，但 CLI 在此版本中不會主動控制高速讀值速率。
-- AC、頻率與週期模式透過 `--ac-bandwidth-hz` 公開 34461A 的 `3`、`20` 和 `200` Hz 頻寬/濾波器設定。在實際投入生產使用前，請使用操作人員提供的 VISA 資源執行低風險的實機資源快速功能健檢 (smoke test)，並將 CLI 記錄列與 34461A 前面板讀值進行對比。
+- AC、頻率與週期模式透過 `--ac-bandwidth-hz` 公開支援型號的 `3`、`20` 和 `200` Hz 頻寬/濾波器設定（34460A 與 34461A 設定檔皆提供）。在實際投入生產使用前，請使用操作人員提供的 VISA 資源執行低風險的實機資源快速功能健檢 (smoke test)，並將 CLI 記錄列與連接型號的前面板讀值進行對比。
 - `--nplc` 和 `--auto-zero` 是 DC/電阻控制項。AC 電流、AC 電壓、頻率與週期僅接受中性預設值 `--nplc 1.0`；任何其他 NPLC 值都將被拒絕，因為這些模式不會寫入 NPLC SCPI。它們也不會寫入 Auto Zero SCPI 指令。
 - 不支援在同一次執行中混合使用軟體和硬體擷取。
 - 單純呼叫 `list-resources` 會列出由探測傳回的 VISA 資源，可能包含過期的快取項目。使用 `list-resources --verify` 開啟每個資源、查詢 `*IDN?`，然後關閉工作階段而不執行清理命令。當您只需要有回應的資源時，請使用 `list-resources --live-only`。ASRL/RS-232 驗證使用短暫的有界限開啟與查詢逾時，因此過期的序列埠項目不會阻擋後續的 USB 或 TCPIP 資源。
@@ -179,6 +184,8 @@ PyInstaller 會將產生的檔案寫入本機 `build\` 和 `dist\` 目錄。維�
 | 腳本 | 目的 |
 | --- | --- |
 | `scripts\build_windows_bundle.ps1` | 建置共用 Windows onedir CLI、WebUI Launcher 與 private Desktop host bundle。 |
+| `scripts\build_desktop.ps1` | 建置共用 Windows onedir bundle 與 Electron Desktop 目錄。 |
+| `scripts\release-acceptance.ps1` | 在乾淨、已提交的 tree 上執行正式無硬體 Release Acceptance 檢查（完整測試、release 建置、產物與封裝 smoke 檢查）；由維護者在正式發行前執行，不是一般建置的一部分。 |
 | `scripts\build_release.ps1` | 組合 Windows bundle ZIP、wheel、sdist 與 checksums。 |
 
 ## CLI 驗證腳本
@@ -222,7 +229,13 @@ keysight-34461a
 keysight-34460a
 ```
 
-兩支驗證腳本皆支援 `-DebugArtifacts`。預設 Minimal 模式優先在記憶體解析一般 stdout/stderr，只有驗證必須使用檔案時才產生暫存資料；驗證結束後，各次執行僅保留經遮蔽的 `shareable/report.json` 與 `shareable/summary.md`。Preflight 的 `-Target all` 會為每個型號分別保留這兩份報告。使用 `-DebugArtifacts` 才保留原本完整的詳細檔案。Shareable 報告產生失敗時，驗證會失敗且僅留下經遮蔽的 `private/error-summary.md`。不變更 release-acceptance 與實機安全行為。
+兩支驗證腳本皆支援 `-DebugArtifacts`：
+
+- 預設 Minimal 模式優先在記憶體解析一般 stdout/stderr，只有驗證必須使用檔案時才產生暫存資料；驗證結束後，各次執行僅保留經遮蔽的 `shareable/report.json` 與 `shareable/summary.md`。Preflight 的 `-Target all` 會為每個型號分別保留這兩份報告。
+- 使用 `-DebugArtifacts` 才保留原本完整的詳細檔案。
+- Shareable 報告產生失敗時，驗證會失敗且僅留下經遮蔽的 `private/error-summary.md`。
+
+不變更 release-acceptance 與實機安全行為。
 
 Preflight artifact 預設寫入 `.tmp_tests\cli_preflight`。可透過
 `-OutputRoot` 指定其他位置，但該路徑必須仍位於 `.tmp_tests` 之下。
@@ -256,7 +269,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\live-cli-check
   -PlanOnly
 ```
 
-`-PlanOnly` 會產生並驗證該 suite 的 CLI dry-run plan，不會開啟 VISA
+`-PlanOnly` 會產生並驗證該 suite 的 CLI dry-run plan，不會開啟 VISA。Plan-only 是驗證 wrapper 對此預覽的稱呼；底層 CLI 預覽是 `--dry-run`。
 resource。不過 `-Resource` 仍然是必要參數，讓產生的 command 與 artifact
 能精確代表預計驗證的 connection。Plan-only 預設仍會先執行 preflight。
 
@@ -275,7 +288,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\live-cli-check
 
 `-SkipPreflight` 刻意不允許用於真正的實機執行。
 
-開始真正的實機驗證前，請確認沒有其他 Meters CLI、WebUI、logger、測試程序或
+開始真正的實機驗證前，請確認沒有其他 Meters CLI、WebUI、工作器、測試程序或
 外部 VISA 應用程式正在使用同一個實體儀器。獨立的並行 client 可能干擾 SCPI
 指令/回應順序或儀器狀態。這是操作人員的前置條件；Meters Tool 不會以自動
 lock 強制執行此條件。
@@ -310,6 +323,7 @@ wrapper 不會把它視為實機執行授權。
   舊名稱 `stream` 會被拒絕，不保留相容別名。
 - `-PlanOnly`：只驗證並寫出 dry-run plan，不開啟 VISA。
 - `-SkipPreflight`：僅在 `-PlanOnly` 模式下略過獨立 preflight。
+- `-DebugArtifacts`：保留原本完整的詳細檔案，而非僅保留經遮蔽的 shareable 報告。
 
 Suite 涵蓋矩陣（案例數依序為 34460A／34461A）：
 
@@ -369,11 +383,12 @@ Summary 後仍持續讀取至 EOF，並等待程序退出。清理訊息會被�
 
 ##### 期限與失敗處理
 
-Active 期限為 15 秒。執行 watchdog 為 45 秒，Simple External 擷取則為
-60 秒。HTTP Client 的請求逾時為 1 秒，程序期限為 5 秒。失敗或超過期限時，
-Harness 先要求 HTTP Stop，給予 10 秒寬限期，必要時可強制終止 Worker。
-尾端輸出讀取也有期限。強制終止一律失敗並標示清理未確認；後續案例停止，
-操作人員必須先確認儀器狀態。缺少觸發、結束事件或清理證據均不得通過。
+- Active 期限為 15 秒。
+- 執行 watchdog 為 45 秒，Simple External 擷取則為 60 秒。
+- HTTP Client 的請求逾時為 1 秒，程序期限為 5 秒。
+- 失敗或超過期限時，Harness 先要求 HTTP Stop，給予 10 秒寬限期，必要時可強制終止 Worker。尾端輸出讀取也有期限。
+- 強制終止一律失敗並標示清理未確認；後續案例停止，操作人員必須先確認儀器狀態。
+- 缺少觸發、結束事件或清理證據均不得通過。
 
 ##### 排除項目與未驗證觀測
 
@@ -443,7 +458,7 @@ Product-open，也不會自動修改 supported-model matrix；support metadata
 3. 在一個終端機中啟動 `start-trigger-record`。
 4. 傳送觸發、等待外接觸發邊緣，或使用立即模式。
 5. 透過 `stop`、Ctrl+C、Ctrl+Break、`q` 或 `--max-samples` 停止。
-6. 檢查預設 CSV 輸出；使用 `--no-csv` 時則讀取 JSONL `sample` events。
+6. 檢查預設 CSV 輸出；使用 `--no-csv --status-format jsonl`（或 `--json`）時則讀取 JSONL `sample` events；單獨 `--no-csv` 不會啟用 JSONL。
 
 ### 34460A 設定檔範例
 
@@ -513,11 +528,12 @@ uv run meters-tool start-trigger-record `
 | `manifest` | 列印靜態工具 manifest，包含工具識別與 worker protocol 相容性，不執行儀器或執行階段 I/O。 | 讓 orchestrator 在啟動 worker 前檢視 `tool_id`、`tool_version` 與支援的 worker schema 版本。 |
 | `list-resources` | 列印由 PyVISA 偵測到的 VISA 資源。 | 尋找 USB 或 LAN 資源字串。加入 `--verify` 以查詢 `*IDN?`；加入 `--live-only` 以隱藏過期的快取資源；加入 `--dry-run` 以預覽探測動作而不接觸 VISA。 |
 | `read-errors` | 讀取並消耗 SCPI 錯誤佇列中的項目。 | 停止擷取後診斷 SCPI 或儀器錯誤；使用 `--simulate` 或 `--dry-run` 進行離線檢查。 |
-| `start-trigger-record` | 連接到儀器並記錄樣本到 CSV。 | 主要記錄指令。 |
-| `send-command` | 將一個 `software_trigger` 指令 POST 到本機指令端點。 | 與 `--trigger-mode software` 配合使用。 |
-| `stop` | 將正常停止請求 POST 到本機停止端點。 | 從另一個終端機停止執行中的記錄器。 |
+| `start-trigger-record` | 執行擷取：實機記錄、dry-run 規劃或模擬；除停用 CSV 或 Streaming 外輸出 CSV。 | 主要記錄指令。 |
+| `send-command` | 將一個 `software_trigger` 指令 POST 到本機指令端點。 | 與 `--trigger-mode software` 及 `--trigger-mode software-custom` 配合使用。 |
+| `stop` | 將正常停止請求 POST 到本機停止端點。 | 從另一個終端機停止執行中的工作器。 |
 | `status` | GET 本機狀態端點並正規化工作器狀態。 | 檢查工作器健康狀態並關聯 `run_id` 而不變更狀態。 |
 | `wait-ready` | 輪詢本機狀態端點，直到工作器控制面可供連接。 | 觸發/停止/狀態呼叫前的協調器準備就緒門檻。 |
+| `user-guide` | 在預設瀏覽器開啟隨附的離線 CLI 使用指南。 | 無需網路文件網站的操作工作流程指引。 |
 
 根選項：
 
@@ -568,17 +584,27 @@ Manifest schema 維持 `2`。獨立 CLI 單次回應 JSON 與 dry-run 預覽維�
 
 | 選項 | 說明 |
 | --- | --- |
-| 無 | 列印由 PyVISA 傳回的原始 VISA 資源。這可能包含過期的快取資源，且不會開啟資源或執行釋放回本機清除。 |
-| `--verify` | 開啟每個偵測到的資源、查詢 `*IDN?`，然後關閉工作階段與資源管理員。不執行擷取清理，也不傳送 release-to-local SCPI。文字輸出將資料列標記為 `live`（作用中）或 `stale`（過期）；JSON 輸出包含 `live`、`status` 和 `detail`。ASRL/RS-232 檢查使用短暫的有界限逾時。 |
-| `--live-only` | 驗證資源並僅列印有回應的資料列。這隱含 `--verify`，會隱藏過期資源，並在 ASRL 過期逾時後繼續執行。驗證會在 `*IDN?` 查詢後關閉每個工作階段與資源管理員，不執行擷取清理或 release-to-local SCPI。如果沒有連接或可連線的資源，文字輸出會列印 `no live VISA resources found`。 |
-| `--dry-run` | 列印資源探測合約並以 0 退出，而不建立 VISA 資源管理員、列出資源、開啟資源、查詢 `*IDN?` 或執行釋放回本機控制／清理。可與 `--verify`、`--live-only` 和 `--json` 結合使用。 |
-| `--visa-library TEXT`、`--backend TEXT` | 已安裝環境中的選用 PyVISA library/backend 引數，例如 `@py`；backend 套件必須已安裝且可載入。省略時，透過 `pyvisa.ResourceManager("@ivi")` 使用系統預設 VISA 執行階段。 |
-| `--serial-read-termination VALUE` | 僅適用於 ASRL 資源的 CLI 探測/驗證相容性設定。接受 `CRLF`、`LF`、`CR` 與 `NONE`。查詢 `*IDN?` 前會將它映射到 PyVISA session 的 `read_termination`；不是擷取設定。 |
-| `--serial-write-termination VALUE` | 僅適用於 ASRL 資源的 CLI 探測/驗證相容性設定。接受 `CRLF`、`LF`、`CR` 與 `NONE`。查詢 `*IDN?` 前會將它映射到 PyVISA session 的 `write_termination`；不是擷取設定。 |
-| `--format json` | 為腳本發出一個 JSON 物件。可與 `--verify` 或 `--live-only` 結合使用。 |
+| 無 | 列印由 PyVISA 傳回的原始 VISA 資源（可能包含過期的快取資源）。 |
+| `--verify` | 開啟每個偵測到的資源、查詢 `*IDN?`，然後關閉工作階段與資源管理員。 |
+| `--live-only` | 驗證資源並僅列印有回應的資料列；隱含 `--verify`。 |
+| `--dry-run` | 列印資源探測合約並以 0 退出，不接觸 VISA。 |
+| `--visa-library TEXT`、`--backend TEXT` | 已安裝環境中的選用 PyVISA library/backend 引數，例如 `@py`。 |
+| `--serial-read-termination VALUE` | 僅適用於 ASRL 的探測/驗證設定：`CRLF`、`LF`、`CR` 或 `NONE`。 |
+| `--serial-write-termination VALUE` | 僅適用於 ASRL 的探測/驗證設定：`CRLF`、`LF`、`CR` 或 `NONE`。 |
+| `--format json` | 為腳本發出一個 JSON 物件；可與 `--verify` 或 `--live-only` 結合使用。 |
 | `--json` | `--format json` 的別名。 |
 
+附註：
+
+- 單純呼叫 `list-resources` 不會開啟資源或執行釋放回本機清除。驗證同樣不執行擷取清理，也不傳送 release-to-local SCPI；只查詢 `*IDN?` 並關閉每個工作階段與資源管理員。
+- 文字驗證輸出將資料列標記為 `live`（作用中）或 `stale`（過期）；JSON 輸出包含 `live`、`status` 和 `detail`。`--live-only` 會隱藏過期資料列，在 ASRL 過期逾時後仍繼續執行，且無資源回應時文字輸出列印 `no live VISA resources found`。
+- ASRL/RS-232 檢查使用短暫的有界限逾時。序列埠結束字元選項在查詢 `*IDN?` 前映射到 PyVISA session 的 `read_termination`／`write_termination`；不是擷取設定。
+- `--dry-run` 不建立 VISA 資源管理員、不列出或開啟資源、不查詢 `*IDN?`，也不執行釋放回本機控制／清理。可與 `--verify`、`--live-only` 和 `--json` 結合使用。
+- `--visa-library` 指定的 backend 套件必須已安裝且可載入。省略時，透過 `pyvisa.ResourceManager("@ivi")` 使用系統預設 VISA 執行階段。
+
 `read-errors` 選項：
+
+> 警告：實機 `read-errors` 會消耗 SCPI 錯誤佇列中的項目。執行前請先停止任何量測、確保獨占儀器控制權，且不可與擷取或其他實機工作階段同時執行。
 
 | 選項 | 預設值 | 說明 |
 | --- | --- | --- |
@@ -591,7 +617,7 @@ Manifest schema 維持 `2`。獨立 CLI 單次回應 JSON 與 dry-run 預覽維�
 | `--format text\|json` | `text` | 人類可讀摘要或單一結構化 JSON 回應。 |
 | `--json` | 關閉 | `--format json` 的別名。 |
 
-實機 `read-errors` 使用專用工作階段，以 `*IDN?` 偵測型號，檢查 Core 產品連線支援政策，並讀取最多 `--max-reads` 筆回覆。執行前須明確指定資源、停止任何量測，並確保獨占儀器控制權。不可與擷取或其他實機工作階段同時執行。每次 `SYST:ERR?` 查詢會移除一筆佇列錯誤；不會傳送 `*CLS` 或 `*RST`。讀到第一筆零代碼回覆（No error）或達到讀取上限時停止。若最後一筆回覆為非零代碼且達到上限，則尚未確認佇列已清空。連線限制請參閱 [Supported Models](../core/supported-models.md)；此指令不會擴大產品支援範圍。
+實機 `read-errors` 使用專用工作階段與明確指定的資源，以 `*IDN?` 偵測型號，檢查 Core 產品連線支援政策，並讀取最多 `--max-reads` 筆回覆。每次 `SYST:ERR?` 查詢會移除一筆佇列錯誤；不會傳送 `*CLS` 或 `*RST`。讀到第一筆零代碼回覆（No error）或達到讀取上限時停止。若最後一筆回覆為非零代碼且達到上限，則尚未確認佇列已清空。連線限制請參閱 [支援型號](../core/supported-models.zh-TW.md)；此指令不會擴大產品支援範圍。
 
 `send-command` 選項：
 
@@ -600,11 +626,13 @@ Manifest schema 維持 `2`。獨立 CLI 單次回應 JSON 與 dry-run 預覽維�
 | `--port N` | `8765` | 本機指令端點連接埠。支援範圍：`1` 到 `65535`。 |
 | `--timeout-ms N` | `3000` | HTTP 用戶端逾時（毫秒）。支援範圍：`100` 到 `600000`。 |
 | `--command NAME` | `software_trigger` | Meters 指令名稱。此版本僅支援 `software_trigger`。 |
-| `--arguments-json JSON` | `{}` | 完整的 JSON 指令引數物件。使用 `{"metadata":{...}}` 附加觸發 metadata；JSONL 保留該欄位，選擇 `--csv-format full` 時 CSV 亦會寫入 `trigger_metadata`。無效的 JSON、非物件的 metadata 以及其他指令驗證失敗將在傳送請求前被拒絕。 |
+| `--arguments-json JSON` | `{}` | 完整的 JSON 指令引數物件；`{"metadata":{...}}` 附加觸發 metadata（JSONL `sample` events，及 `--csv-format full` 時的 Full CSV `trigger_metadata`）。 |
 | `--job-id TEXT` | 未設定 | 選用的用戶端產生工作識別碼，僅由指令外殼回應。 |
 | `--format text\|json` | `text` | 回應輸出格式。`json` 為 Agent 呼叫端發出一個結構化物件。 |
 | `--json` | 關閉 | `--format json` 的別名。 |
 | `--dry-run` | 關閉 | 在本機預覽請求而不傳送 HTTP。 |
+
+無效的 `--arguments-json` JSON、非物件的 metadata 以及其他指令驗證失敗將在傳送請求前被拒絕。
 
 `stop` 選項：
 
@@ -635,6 +663,12 @@ Manifest schema 維持 `2`。獨立 CLI 單次回應 JSON 與 dry-run 預覽維�
 | `--format text\|json` | `text` | 回應輸出格式。`json` 發出正規化狀態加上準備就緒計時欄位。 |
 | `--json` | 關閉 | `--format json` 的別名。 |
 
+`user-guide` 選項：
+
+| 選項 | 預設值 | 說明 |
+| --- | --- | --- |
+| `--lang en\|zh-TW` | `en` | 在預設瀏覽器開啟的隨附指南語言。 |
+
 ## 觸發模式
 
 | 模式 | 擷取如何開始 | 讀取路徑 | Full CSV `trigger_source` | 備註 |
@@ -657,9 +691,11 @@ Manifest schema 維持 `2`。獨立 CLI 單次回應 JSON 與 dry-run 預覽維�
 | 選項 | 是否必要 | 預設值 | 說明 |
 | --- | --- | --- | --- |
 | `--resource RESOURCE` | 是 | 無 | VISA 資源字串，例如 USB 或 TCPIP HiSLIP。 |
-| `--model MODEL`、`--instrument-model MODEL` | 否 | live 為 auto；非確定性 dry-run/simulate 必要 | 接受 canonical model token 或已註冊的穩定型號 ID。它是 live 執行的預期型號防護，也是 dry-run/simulate 的規劃設定檔選擇器。Core 設定檔邏輯會標準化並驗證 `34460A`、`34461A`、`keysight-34460a` 與 `keysight-34461a` 等值。 |
-| `--visa-library TEXT`、`--backend TEXT` | 否 | 系統預設 | 已安裝環境中的選用 PyVISA library/backend 引數，例如 `@py`；backend 套件必須已安裝且可載入。Dry-run 與 simulator 執行會接受此選項，但不會開啟 VISA。 |
+| `--model MODEL`、`--instrument-model MODEL` | 否 | live 為 auto；非確定性 dry-run/simulate 必要 | live 執行的預期型號防護；dry-run/simulate 的規劃設定檔選擇器。 |
+| `--visa-library TEXT`、`--backend TEXT` | 否 | 系統預設 | 已安裝環境中的選用 PyVISA library/backend 引數，例如 `@py`。 |
 | `--timeout-ms N` | 否 | `5000` | VISA 工作階段逾時（毫秒）。支援範圍：`100` 到 `600000`。 |
+
+`--model` 接受 canonical model token 或已註冊的穩定型號 ID；Core 設定檔邏輯會標準化並驗證 `34460A`、`34461A`、`keysight-34460a` 與 `keysight-34461a` 等值。`--visa-library` 指定的 backend 套件必須已安裝且可載入；Dry-run 與 simulator 執行會接受此選項，但不會開啟 VISA。
 
 ### 量測設定
 
@@ -667,16 +703,21 @@ Manifest schema 維持 `2`。獨立 CLI 單次回應 JSON 與 dry-run 預覽維�
 | --- | --- | --- | --- |
 | `--measurement current-dc\|voltage-dc\|voltage-dc-ratio\|current-ac\|voltage-ac\|frequency\|period\|resistance-2w\|resistance-4w` | 否 | `current-dc` | 量測類型。 |
 | `--nplc VALUE` | 否 | `1.0` | 用於 DC 電流、DC 電壓、DCV 比率和電阻的電源線週期積分時間。DC/電阻/比率的允許值：`0.02`、`0.2`、`1`、`10`、`100`。AC 電流、AC 電壓、頻率與週期僅接受中性預設值 `1.0`。 |
-| `--auto-zero on\|off\|once` | 否 | `on` | 支援量測的自動歸零（Auto Zero）。`once` 在 DC 電流、DC 電壓和 2 線電阻下有效。DCV 比率僅接受預設/啟用（on）行為且不寫入 Auto Zero SCPI；4 線電阻、AC 量測、頻率與週期則將 Auto Zero 交給儀器處理。 |
+| `--auto-zero on\|off\|once` | 否 | `on` | 支援量測的自動歸零（Auto Zero）；例外見表下附註。 |
 | `--auto-range on\|off` | 否 | `on` | 啟用或停用自動量程（Auto Range）。 |
 | `--range VALUE` | 當 `--auto-range off` 時必要 | 無 | 所選量測的手動量程。電流為安培；電壓、頻率與週期的輸入量程為伏特；電阻為歐姆。 |
 | `--current-range VALUE` | 僅限 DC 電流 | 無 | 與 `current-dc` 的 `--range` 相容的別名。不可與 `--range` 同時使用；在 AC 電流、電壓和電阻量測下無效。 |
 | `--ac-bandwidth-hz 3\|20\|200` | 僅限 AC/頻率/週期 | 依量測而定 | AC 頻寬/濾波器設定。AC 電流/電壓省略時保持目前設定；頻率和週期省略時預設為 `20` Hz。 |
 | `--gate-time-s 0.01\|0.1\|1` | 僅限頻率/週期 | `0.1` | 頻率/週期孔徑或閘門時間（gate time），單位為秒。 |
 | `--freq-period-timeout auto\|1s` | 僅限頻率 | `auto` | 使用自動頻率逾時（timeout），或停用自動逾時以使用固定 1 秒行為。週期不支援此選項，也不會送出逾時 SCPI。 |
-| `--current-terminal 3\|10` | 僅限電流 | 無 | 對公開端子選擇的設定檔而言的電流輸入端子。34461A 的 10 A 範圍需要 `--current-terminal 10`；`--current-terminal 10` 僅在 10 A 範圍下有效。34460A 設定檔拒絕電流端子選擇。 |
+| `--current-terminal 3\|10` | 僅限電流 | 無 | 對公開端子選擇的設定檔而言的電流輸入端子；配對規則見表下附註。 |
 | `--dcv-input-impedance default\|10m\|auto` | 僅限 DC 電壓或 DCV 比率 | `default` | DC 電壓輸入阻抗。`default` 不寫入阻抗指令；`10m` 強制為 10 MOhm；`auto` 啟用儀器自動（Auto）模式（在較低的 DC 電壓範圍下可能會顯示 HighZ）。 |
 | `--vm-comp-slope pos\|neg` | 否 | 無 | 設定後面板 VM Comp 輸出脈衝斜率。省略以保持 VM Comp 不變。 |
+
+量測附註：
+
+- `--auto-zero once` 僅在 DC 電流、DC 電壓和 2 線電阻下有效。DCV 比率僅接受預設/啟用（on）行為且不寫入 Auto Zero SCPI；4 線電阻、AC 量測、頻率與週期則將 Auto Zero 交給儀器處理。
+- 34461A 的 10 A 範圍需要 `--current-terminal 10`，而 `--current-terminal 10` 僅在 10 A 範圍下有效。34460A 設定檔拒絕電流端子選擇。
 
 ### 一般觸發與控制
 
@@ -701,14 +742,18 @@ Manifest schema 維持 `2`。獨立 CLI 單次回應 JSON 與 dry-run 預覽維�
 | `--monitor-overflow` | 僅限自訂模式 | 關閉 | 監測讀值記憶體溢位；Infinity 或 Stop on overflow 會自動啟用。 |
 | `--stop-on-overflow` | 僅限自訂模式 | 關閉 | 偵測到溢位時停止。 |
 | `--sample-count N` | 僅限自訂模式 | 無 | 每次觸發的儀器樣本計數。支援範圍：`1` 到 `1000000`。自訂模式下必要；與簡單模式不相容。 |
-| `--buffer-drain-size N` | 僅限自訂模式 | 無 | 每次緩衝區排空移除的最大讀值。支援範圍：`1` 到 `10000`，受儀器設定檔讀值記憶體限制。進階選項，僅在自訂模式下有效；不會變更 `TRIG:COUNT`、`SAMP:COUNT` 或儀器讀值記憶體容量。 |
-| `--allow-buffer-overflow-risk` | 否 | 關閉 | 允許自訂模式請求超過選定設定檔的讀值記憶體。這取決於排空讀值的速度是否夠快，可能會遺失資料或產生 SCPI 錯誤；不會允許不支援的範圍、端子、觸發模式，或超過讀值記憶體的 `--buffer-drain-size`。 |
+| `--buffer-drain-size N` | 僅限自訂模式 | 無 | 每次緩衝區排空移除的最大讀值。支援範圍：`1` 到 `10000`，受設定檔讀值記憶體限制。 |
+| `--allow-buffer-overflow-risk` | 否 | 關閉 | 允許自訂模式請求超過選定設定檔的讀值記憶體；安全附註見表下。 |
+
+`--buffer-drain-size` 不會變更 `TRIG:COUNT`、`SAMP:COUNT` 或儀器讀值記憶體容量。
+
+> 安全附註：`--allow-buffer-overflow-risk` 取決於排空讀值的速度是否夠快，可能會遺失資料或產生 SCPI 錯誤；不會允許不支援的範圍、端子、觸發模式，或超過讀值記憶體的 `--buffer-drain-size`。
 
 ### 輸出與 Streaming
 
 | 選項 | 是否必要 | 預設值 | 說明 |
 | --- | --- | --- | --- |
-| `--csv PATH` | 否 | Streaming 停用；其他情況為 `data/YYYY-MM-DD-HH-MM-SS.csv` | 明確指定 CSV 輸出路徑。空字串或僅含空白的路徑會以結束碼 `2` 拒絕，Dry-run 亦同。未啟用 Streaming 時，省略此項會在 `data` 下建立 UTC+8 時間戳記檔案。只有啟用 CSV 才會建立父目錄。 |
+| `--csv PATH` | 否 | Streaming 停用；其他情況為 `data/YYYY-MM-DD-HH-MM-SS.csv` | 明確指定 CSV 輸出路徑；空字串或僅含空白的路徑會以結束碼 `2` 拒絕，Dry-run 亦同。 |
 | `--no-csv` | 否 | 關閉 | 當外部 orchestrator 儲存 JSONL `sample` events 時，停用本次執行的 CSV 輸出。不可與 `--csv` 同時使用。 |
 | `--csv-format data\|full` | 否 | `data` | `data` 僅輸出時間戳記、數值與單位；`full` 保留原有十欄及 metadata。 |
 | `--csv-time-columns elapsed,delta` | 否 | 無 | 可獨立或同時選擇 `elapsed_s` 與 `delta_t_s`，單位秒、三位小數。 |
@@ -716,42 +761,41 @@ Manifest schema 維持 `2`。獨立 CLI 單次回應 JSON 與 dry-run 預覽維�
 | `--json` | 否 | 關閉 | `--status-format jsonl` 的別名。 |
 | `--streaming` | 否 | 關閉 | 選用 Run-bound Streaming，必須搭配 JSONL；只有明確指定 `--csv PATH` 才寫入 CSV。 |
 
+未啟用 Streaming 時，省略 `--csv` 會在 `data` 下建立 UTC+8 時間戳記檔案；只有啟用 CSV 才會建立父目錄。完整 CSV／Streaming 規則見 [CSV 輸出](#csv-輸出)。
+
 ### 無硬體執行模式
 
 | 選項 | 是否必要 | 預設值 | 說明 |
 | --- | --- | --- | --- |
 | `--dry-run` | 否 | 關閉 | 驗證引數並列印規劃的量測、SCPI、讀取路徑和清除合約，而不開啟 VISA、寫入 CSV 或啟動 HTTP 伺服器。 |
-| `--simulate` | 否 | 關閉 | 針對確定的模擬儀器後端執行，而不開啟實機 VISA 工作階段。無論是否使用 `--streaming`，Simple 模擬皆可省略 `--max-samples` 且不會套用隱藏上限，也可指定筆數以自然結束。無限模擬必須由使用者或 Orchestrator 安排既有 Stop。 |
+| `--simulate` | 否 | 關閉 | 針對確定的模擬儀器後端執行，而不開啟實機 VISA 工作階段。 |
 
+
+無論是否使用 `--streaming`，Simple 模擬皆可省略 `--max-samples` 且不會套用隱藏上限，也可指定筆數以自然結束。無限模擬必須由使用者或 Orchestrator 安排既有 Stop。
 
 `--measurement` 預設為 `current-dc`，因此現有的電流量測記錄指令不需要特別指定。新指令應偏好使用 `--range`；`--current-range` 繼續適用於現有的 DC 電流腳本。對於 `current-ac`、`voltage-dc`、`voltage-dc-ratio`、`voltage-ac`、`frequency`、`period`、`resistance-2w` 和 `resistance-4w` 請使用 `--range`；`--current-range` 在這些量測下會被拒絕。
 `--dcv-input-impedance` 僅在 `--measurement voltage-dc` 或 `--measurement voltage-dc-ratio` 時有效。使用 `default` 以保持儀器目前的 Input Z 設定不變，`10m` 強制為 10 MOhm，或 `auto` 啟用 34461A 的 Auto Input Z 行為。當 Auto 作用於較低 DC 電壓範圍時，儀器可能會顯示 HighZ。
 
 ## 友善 Agent 的 CLI 工作流程
 
-在不開啟 VISA 或建立產物的情況下檢查靜態工具 manifest 與能力：
+在不開啟 VISA 或建立產物的情況下，先檢查靜態工具 manifest 與能力，再建構排程器請求：
 
 ```powershell
 .\.venv\Scripts\meters-tool.exe manifest --json
 .\.venv\Scripts\meters-tool.exe capabilities --json
-```
-
-`manifest` 僅回報工具識別與 worker protocol 相容性。確切 payload 請參閱「指令參考」一節中的 `manifest` 條目。
-
-在不開啟 VISA 或建立產物的情況下，先檢查能力再建構排程器請求：
-
-```powershell
-.\.venv\Scripts\meters-tool.exe capabilities --json
 .\.venv\Scripts\meters-tool.exe capabilities --model 34461A --json
 ```
 
+`manifest` 僅回報工具識別與 worker protocol 相容性；確切 payload 請參閱「指令參考」一節中的 `manifest` 與 `capabilities` 條目。
+
 省略 `--model` 時，回應會識別 Core 的備援能力設定檔，並另行指出未執行執行階段身分偵測。判斷實機產品支援是否開放時，必須同時檢查精確的傳輸／後端範圍、要求的量測與觸發模式；不能只依賴彙總的實機驗證狀態。
 
-使用 `--dry-run` 來驗證命令並檢查規劃的 SCPI/讀取路徑，而不接觸實體儀器：
+使用 `--dry-run` 來驗證命令並檢查規劃的 SCPI/讀取路徑，而不接觸實體儀器。Dry-run 不執行 VISA I/O、無法自動偵測型號，因此非模擬器資源還需要 `--model`：
 
 ```powershell
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --trigger-mode immediate `
   --measurement voltage-dc `
   --max-samples 1 `
@@ -793,7 +837,7 @@ JSONL 輸出是每行一個 JSON 物件。這是專為 Agent 和腳本設計的�
 3. 對於實機擷取，使用明確的 `--resource` 啟動工作器；在無人值守的實機執行中，絕不可掃描、推斷或猜測 VISA 資源。
 4. 等待 JSONL 的 `ready` 事件，或執行 `wait-ready --port 8765 --json`，然後呼叫 `status --port 8765 --json` 來確認 `run_id`。
 5. 僅在軟體觸發模式下使用 `POST /command`，並使用 `POST /stop` 進行正常停止。
-6. 讀取 stdout 的 JSONL 與預設 CSV 輸出以取得執行結果。使用 `--no-csv` 時，改由 orchestrator 儲存 JSONL `sample` events。
+6. 讀取 stdout 的 JSONL 與預設 CSV 輸出以取得執行結果。使用 `--no-csv --status-format jsonl`（或 `--json`）時，改由 orchestrator 儲存 JSONL `sample` events；單獨 `--no-csv` 不會啟用 JSONL。
 
 請參閱 [Meters 協調器工作流程](../../docs/contracts/meters-orchestrator-workflows.md) 了解完整的 Python 子行程工作流程。
 
@@ -828,7 +872,7 @@ JSONL 輸出是每行一個 JSON 物件。這是專為 Agent 和腳本設計的�
  "schema_version": 2, "status": "accepted", "timestamp_utc": "2026-05-18T..."}
 ```
 
-如果端點未在監聽（程序已停止），則以代碼 0 退出，並發出 `{"status": "already_stopped", ...}`。
+在 Windows 上，如果端點未在監聽（程序已停止），則以代碼 0 退出，並發出 `{"status": "already_stopped", ...}`。此「已停止即成功」是 Windows 行為；其他平台上連線被拒會以連線失敗回報並以代碼 3 退出。
 
 ### status --format json
 
@@ -858,19 +902,23 @@ JSONL 輸出是每行一個 JSON 物件。這是專為 Agent 和腳本設計的�
 | 驗證／使用錯誤 | — | — | `2` |
 | 儀器通訊失敗或無效回覆 | `failed`（若有 `partial_result`，位於其中） | `false`（若有 `partial_result`，位於其中） | `3` |
 
-結束代碼 `0` 與 `status: "ok"` 代表查詢完成，不代表沒有 SCPI 錯誤。請檢查 `errors` 判斷儀器錯誤，並以 `queue_cleared` 確認佇列是否已清空。Dry-run 使用 `event: "dry_run"` 與 `status: "dry_run"`。請求被拒絕或儀器操作失敗時，回傳 `event: "error"`、`status: "error"`、`message` 與 `exit_code`。若已讀取錯誤，`partial_result` 會保留這些項目，並計算失敗前成功解析的回覆次數。請勿假設查詢失敗時佇列未發生變化。回應合約請參閱 [CLI JSON / JSONL Contract](../contracts/meters-cli-jsonl-contract.md#scpi-error-queue)。
+- 結束代碼 `0` 與 `status: "ok"` 代表查詢完成，不代表沒有 SCPI 錯誤。請檢查 `errors` 判斷儀器錯誤，並以 `queue_cleared` 確認佇列是否已清空。
+- Dry-run 使用 `event: "dry_run"` 與 `status: "dry_run"`。
+- 請求被拒絕或儀器操作失敗時，回傳 `event: "error"`、`status: "error"`、`message` 與 `exit_code`。若已讀取錯誤，`partial_result` 會保留這些項目，並計算失敗前成功解析的回覆次數。
+- 請勿假設查詢失敗時佇列未發生變化。回應合約請參閱 [CLI JSON / JSONL Contract](../contracts/meters-cli-jsonl-contract.md#scpi-error-queue)。
 
 ### 結束代碼 (Exit Codes)
 
 | 代碼 | 意義 |
 | --- | --- |
-| `0` | 成功，包括含有 `fatal_error` 的可連線 `status`，以及當端點已停止時的 `stop`。 |
+| `0` | 成功，包括含有 `fatal_error` 的可連線 `status`，以及 Windows 上端點已停止時的 `stop`。 |
+| `1` | `user-guide` 無法開啟隨附指南：指南檔案缺失，或在瀏覽器開啟失敗。 |
 | `2` | 在請求的操作執行前的驗證或使用錯誤。 |
 | `3` | 執行階段、連線、HTTP 請求失敗、無效的 `/status` JSON，或 `wait-ready` 逾時。 |
 
-## 已驗證引數限制
+## 主要數值範圍
 
-CLI 在開啟儀器前會驗證使用者輸入。超出這些範圍的值將快速失敗並顯示明確的錯誤。
+CLI 在開啟儀器前會驗證使用者輸入，超出接受範圍的值將快速失敗並顯示明確的錯誤。本表僅列主要數值範圍，並非所有已驗證引數的完整清單；完整限制見上方選項表與 `meters-tool <command> --help`。
 
 | 引數 | 接受值 |
 | --- | --- |
@@ -899,9 +947,17 @@ CLI 在開啟儀器前會驗證使用者輸入。超出這些範圍的值將快�
 
 對於 Agent 或自動化使用，`start-trigger-record --status-format jsonl` 和 `--json` 別名會在控制面啟動後發出一個 `ready` 事件。該事件包含 `command_url`、`stop_url` 和 `status_url`。請將其視為可以傳送 `/command`、`/stop` 和非變更性 `/status` 請求的訊號；這不是第一個樣本或量測完成的訊號。
 
-`--trigger-timeout-ms` 對於外接硬體觸發模式最為重要。如果它短於外接邊緣之間的預期時間，主控台將會一直列印硬體觸發逾時/重新 arm 狀態，且在逾時視窗內有新的邊緣到達前不會進行任何擷取。在軟體模式下，此值僅用於工作器輪詢步調，並在內部限制為每次等待最多 200 ms；這不是量測完成的逾時。
+觸發逾時行為：
 
-對於 Agent 或自動化使用，請保守分類觸發等待結果：尚未到達的外接觸發邊緣是正常等待狀態，而非錯誤。在簡單的外接模式中，重複的 PyVISA 狀態位元組輪詢逾時只會發出診斷，不會成為致命的擷取失敗：第 5 次連續逾時會發出警告，第 25 次連續逾時會增加 `errors` 數並發出降級狀態，之後每增加 25 次連續逾時會再次增加 `errors` 數。成功讀取狀態位元組會重設連續逾時次數。實際的 `READ?`、`FETC?`、連線、識別或 SCPI 指令失敗則是擷取錯誤且可能是致命的。
+- `--trigger-timeout-ms` 對於外接硬體觸發模式最為重要。如果它短於外接邊緣之間的預期時間，主控台將會一直列印硬體觸發逾時/重新 arm 狀態，且在逾時視窗內有新的邊緣到達前不會進行任何擷取。
+- 在軟體模式下，此值僅用於工作器輪詢步調，並在內部限制為每次等待最多 200 ms；這不是量測完成的逾時。
+- 對於 Agent 或自動化使用，請保守分類觸發等待結果：尚未到達的外接觸發邊緣是正常等待狀態，而非錯誤。
+- 在簡單的外接模式中，重複的 PyVISA 狀態位元組輪詢逾時只會發出診斷，不會成為致命的擷取失敗：
+  - 第 5 次連續逾時會發出警告；
+  - 第 25 次連續逾時會增加 `errors` 數並發出降級狀態；
+  - 之後每增加 25 次連續逾時會再次增加 `errors` 數；
+  - 成功讀取狀態位元組會重設連續逾時次數。
+- 實際的 `READ?`、`FETC?`、連線、識別或 SCPI 指令失敗則是擷取錯誤且可能是致命的。
 
 手動量程值針對每種量測類型進行白名單管理：
 
@@ -944,6 +1000,20 @@ CLI 在開啟儀器前會驗證使用者輸入。超出這些範圍的值將快�
 
 這些範例依照實用操作路徑排序：先確認作用中資源，然後執行單一樣本快速功能健檢，最後使用符合實驗設計的觸發模式。下方的資源字串皆為示意遮蔽值。請使用 VISA discovery 回傳的確切資源，並使用適合您的儀器與測試執行的 CSV 路徑。
 
+Dry-run 範例包含 `--model 34461A`，因為 dry-run 不執行 VISA I/O，無法從非模擬器資源自動偵測型號；規劃 34460A 時請改用 `--model 34460A`。下方預期資料列說明先列預設 `data` CSV 欄位；`measurement_type`、`trigger_source` 與 metadata 欄位僅在 `--csv-format full` 時出現（見 [CSV 輸出](#csv-輸出)）。
+
+快速功能健檢總覽（完整可複製指令仍保留在各節）：
+
+| 量測 | 章節 | 量測專屬旗標 | 預期 `unit` |
+| --- | --- | --- | --- |
+| `current-dc` | [DC 電流](#dc-電流快速功能健檢) | `--range`；10 A 另需 `--current-terminal` | `A` |
+| `voltage-dc` | [DC 電壓](#dc-電壓快速功能健檢) | `--dcv-input-impedance` | `V` |
+| `voltage-dc-ratio` | [DCV 比率](#dcv-比率-ratio-快速功能健檢) | 信號/參考接線 | `ratio` |
+| `current-ac` / `voltage-ac` | [AC 電流與電壓](#ac-電流與電壓快速功能驗證) | `--ac-bandwidth-hz` | `A` / `V` |
+| `frequency` / `period` | [頻率與週期](#頻率與週期快速功能驗證) | `--ac-bandwidth-hz`、`--gate-time-s`、`--freq-period-timeout`（頻率） | `Hz` / `s` |
+| `resistance-2w` | [2 線式電阻](#2-線式電阻快速功能健檢) | 不需 Kelvin 接線 | `Ohm` |
+| `resistance-4w` | [4 線式電阻](#4-線式電阻快速功能健檢) | Kelvin HI/LO Sense 接線 | `Ohm` |
+
 在執行下方的實機範例前，從 `list-resources --live-only` 的輸出複製一個確切的資源字串，並在目前的 PowerShell 工作階段中設定一次：
 
 ```powershell
@@ -977,6 +1047,16 @@ $env:METER_RESOURCE = "USB0::...::INSTR"
 ```powershell
 .\.venv\Scripts\meters-tool.exe list-resources --verify --format json
 ```
+
+僅供 ASRL/RS-232 探測使用的選用結束字元設定，可協助序列裝置在驗證時回應 `*IDN?`：
+
+```powershell
+.\.venv\Scripts\meters-tool.exe list-resources --verify `
+  --serial-read-termination CRLF `
+  --serial-write-termination LF
+```
+
+這些序列埠結束字元選項僅在 `list-resources` 驗證 ASRL 資源時適用；不是擷取執行階段設定，也不套用到 USB 或 TCPIP 資源。
 
 預覽探測合約而不接觸 VISA：
 
@@ -1115,6 +1195,7 @@ Dry-run 10 A 端子檢查：
 ```powershell
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --trigger-mode immediate `
   --measurement current-dc `
   --auto-range off `
@@ -1181,7 +1262,7 @@ Dry-run 10 A 端子檢查：
 .\.venv\Scripts\meters-tool.exe send-command --port 8765
 ```
 
-執行 `send-command` 指令五次。記錄器會因為 `--max-samples 5` 而在成功取得五個樣本後自動停止。
+執行 `send-command` 指令五次。工作器會因為 `--max-samples 5` 而在成功取得五個樣本後自動停止。
 
 ### DC 電壓快速功能健檢
 
@@ -1190,6 +1271,7 @@ Dry-run Auto Zero once 檢查：
 ```powershell
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --trigger-mode immediate `
   --measurement voltage-dc `
   --auto-zero once `
@@ -1256,7 +1338,7 @@ Dry-run Auto Zero once 檢查：
   --status-format jsonl
 ```
 
-對於電壓列，預期 CSV 中的 `measurement_type=voltage_dc` 且 `unit=V`。電壓也可以透過 `--measurement voltage-dc` 來配合自訂/緩衝模式使用；這些路徑使用相同的量測設定以及現有的自訂模式觸發/讀取流程。在信賴電壓緩衝擷取以進行生產前，請先使用操作者提供的 VISA 資源執行較長期的緩衝檢查。
+對於電壓列，預設 CSV 應有 `unit=V`；如需檢查 `measurement_type=voltage_dc`，請加入 `--csv-format full`。電壓也可以透過 `--measurement voltage-dc` 來配合自訂/緩衝模式使用；這些路徑使用相同的量測設定以及現有的自訂模式觸發/讀取流程。在信賴電壓緩衝擷取以進行生產前，請先使用操作者提供的 VISA 資源執行較長期的緩衝檢查。
 
 DCV Input Z 快速功能健檢，自動模式：
 
@@ -1299,6 +1381,7 @@ Dry-run DCV Ratio 檢查：
 ```powershell
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --trigger-mode immediate `
   --measurement voltage-dc-ratio `
   --max-samples 1 `
@@ -1333,17 +1416,18 @@ Dry-run DCV Ratio 檢查：
   --status-format jsonl
 ```
 
-對於 DCV 比率資料列，預期 `measurement_type=voltage_dc_ratio` 且 `unit=ratio`，若後端支援 `DATA2?`，則 CSV/JSONL `measurement_metadata` 會包含信號/參考電壓欄位。
+對於 DCV 比率資料列，預設 CSV 應有 `unit=ratio`；使用 `--csv-format full` 時，另應有 `measurement_type=voltage_dc_ratio`，且若後端支援 `DATA2?`，`measurement_metadata` 會包含信號/參考電壓欄位。JSONL `sample` events 亦包含相同 metadata。
 
 ### AC 電流與電壓快速功能驗證
 
-AC 電流與 AC 電壓使用與其他純量（scalar）量測相同的觸發/讀取流程。它們設定 34461A 的 AC 功能、自動/手動量程與選用的 AC 頻寬。對於 AC 量測，CLI 不會寫入 NPLC 或 Auto Zero SCPI。在實機驗證時，請從立即模式、自動量程開啟與 `--max-samples 1` 開始，然後對照 CLI CSV 欄位與 34461A 前面板讀值。
+AC 電流與 AC 電壓使用與其他純量（scalar）量測相同的觸發/讀取流程。它們設定連接之支援型號的 AC 功能、自動/手動量程與選用的 AC 頻寬。對於 AC 量測，CLI 不會寫入 NPLC 或 Auto Zero SCPI。在實機驗證時，請從立即模式、自動量程開啟與 `--max-samples 1` 開始，然後對照 CLI CSV 欄位與連接型號的前面板讀值。
 
 Dry-run AC 頻寬檢查：
 
 ```powershell
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --trigger-mode immediate `
   --measurement voltage-ac `
   --ac-bandwidth-hz 20 `
@@ -1392,7 +1476,7 @@ Dry-run AC 頻寬檢查：
   --max-samples 1
 ```
 
-對於 AC 資料列，預期 `measurement_type=voltage_ac` 且 `unit=V`，或 `measurement_type=current_ac` 且 `unit=A`。在實機快速功能驗證期間，請對照 CLI CSV 資料列與 34461A 前面板讀值，確認無誤後再依賴較長期的擷取。
+對於 AC 資料列，預設 CSV 應有 `unit=V`（電壓）或 `unit=A`（電流）；使用 `--csv-format full` 時，另應有 `measurement_type=voltage_ac` 或 `measurement_type=current_ac`。在實機快速功能驗證期間，請對照 CLI CSV 資料列與連接型號的前面板讀值，確認無誤後再依賴較長期的擷取。
 
 ### 頻率與週期快速功能驗證
 
@@ -1403,6 +1487,7 @@ Dry-run AC 頻寬檢查：
 ```powershell
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --measurement frequency `
   --trigger-mode immediate `
   --max-samples 1 `
@@ -1411,6 +1496,7 @@ Dry-run AC 頻寬檢查：
 
 .\.venv\Scripts\meters-tool.exe start-trigger-record `
   --resource "$env:METER_RESOURCE" `
+  --model 34461A `
   --measurement period `
   --trigger-mode immediate `
   --max-samples 1 `
@@ -1418,7 +1504,7 @@ Dry-run AC 頻寬檢查：
   --status-format jsonl
 ```
 
-檢閱規劃後，一個有界限的自動量程實機快速功能健檢將使用相同的指令，但不加上 `--dry-run`，並提供明確的 `--csv` 路徑。請分別執行頻率與週期，各擷取一個取樣，並將 CSV 數值與前面板進行對比。頻率的資料列使用 `measurement_type=frequency`, `unit=Hz`；週期的資料列使用 `measurement_type=period`, `unit=s`。
+檢閱規劃後，一個有界限的自動量程實機快速功能健檢將使用相同的指令，但不加上 `--dry-run`，並提供明確的 `--csv` 路徑。請分別執行頻率與週期，各擷取一個取樣，並將 CSV 數值與前面板進行對比。頻率的資料列在預設 CSV 使用 `unit=Hz`，週期的資料列使用 `unit=s`；使用 `--csv-format full` 時，另分別帶有 `measurement_type=frequency` 與 `measurement_type=period`。
 
 ### 2 線式電阻快速功能健檢
 
@@ -1451,7 +1537,7 @@ Dry-run AC 頻寬檢查：
   --max-samples 1
 ```
 
-對於電阻列，預期 CSV 中的 `measurement_type=resistance_2w` 且 `unit=Ohm`。量測值應對於連接的電阻或開路/治具狀態是合理的。`resistance-2w` 也支援現有的軟體（可選擇計時）、外接和自訂/緩衝模式；在生產環境使用這些觸發路徑前，請先執行專注的實體儀器檢查。
+對於電阻列，預設 CSV 應有 `unit=Ohm`；如需檢查 `measurement_type=resistance_2w`，請加入 `--csv-format full`。量測值應對於連接的電阻或開路/治具狀態是合理的。`resistance-2w` 也支援現有的軟體（可選擇計時）、外接和自訂/緩衝模式；在生產環境使用這些觸發路徑前，請先執行專注的實體儀器檢查。
 
 ### 4 線式電阻快速功能健檢
 
@@ -1484,7 +1570,7 @@ Dry-run AC 頻寬檢查：
   --max-samples 1
 ```
 
-對於 4 線電阻列，預期 CSV 中的 `measurement_type=resistance_4w` 且 `unit=Ohm`。請根據所選的前面板或後面板端子，使用 Kelvin 導線或適當的 HI/LO Sense 接線。
+對於 4 線電阻列，預設 CSV 應有 `unit=Ohm`；如需檢查 `measurement_type=resistance_4w`，請加入 `--csv-format full`。請根據所選的前面板或後面板端子，使用 Kelvin 導線或適當的 HI/LO Sense 接線。
 
 ### 軟體觸發附帶 Metadata
 
@@ -1525,7 +1611,7 @@ Dry-run AC 頻寬檢查：
   --nplc 1.0
 ```
 
-此模式由電腦控制並使用 `READ?`。它被設計為一個便利型的記錄器，而非無損的精密計時模式。
+此模式由電腦控制並使用 `READ?`。它被設計為便利型的記錄模式，而非無損的精密計時模式。
 
 ### 外接硬體觸發，限制樣本執行
 
@@ -1543,7 +1629,7 @@ Dry-run AC 頻寬檢查：
   --nplc 1.0
 ```
 
-每個被接受的外接觸發邊緣都會產生一列 `trigger_source=hardware` 的 CSV。硬體觸發逾時被視為正常的保護性重新 arm 條件；它本身不會被計為錯誤。
+每個被接受的外接觸發邊緣都會產生一列 CSV；使用 `--csv-format full` 時，該列帶有 `trigger_source=hardware`。硬體觸發逾時被視為正常的保護性重新 arm 條件；它本身不會被計為錯誤。
 
 ### 立即模式，限制取樣執行
 
@@ -1576,7 +1662,7 @@ Dry-run AC 頻寬檢查：
   --nplc 1.0
 ```
 
-此模式使用 34461A 讀值記憶體來減少每個取樣 `READ?` 通訊的開銷。這不是儀器的內部定時模式：取樣步調仍由量測速度、DC/電阻的 NPLC 與 Auto Zero、自動量程、量程安定（range settling）以及儀器觸發/取樣行為決定。Full CSV 的 `trigger_metadata` 會將自訂列標記為 `time_basis=pc_data_remove_time_not_instrument_sample_time`。預期列數為 `trigger_count * sample_count`。除非設定了 `--allow-buffer-overflow-risk`，否則超過 34461A 的 10,000 筆記憶體限制的請求將會被拒絕。
+此模式使用選定設定檔的讀值記憶體來減少每個取樣 `READ?` 通訊的開銷。這不是儀器的內部定時模式：取樣步調仍由量測速度、DC/電阻的 NPLC 與 Auto Zero、自動量程、量程安定（range settling）以及儀器觸發/取樣行為決定。Full CSV 的 `trigger_metadata` 會將自訂列標記為 `time_basis=pc_data_remove_time_not_instrument_sample_time`。預期列數為 `trigger_count * sample_count`。除非設定了 `--allow-buffer-overflow-risk`，否則超過選定設定檔讀值記憶體限制的請求將會被拒絕（34461A 為 10,000 筆，34460A 為 1,000 筆）。
 
 ### 軟體自訂（Software Custom）模式
 
@@ -1669,7 +1755,7 @@ Dry-run AC 頻寬檢查：
 
 ## 停止執行
 
-記錄器啟動時會印出本機控制端點：
+工作器啟動時會印出本機控制端點：
 
 ```text
 command endpoint: http://127.0.0.1:8765/command
@@ -1701,13 +1787,9 @@ cleanup_release_to_local: ...
 software trigger server stopped
 ```
 
-如果在記錄器已經退出後傳送 `stop`，可能會印出：
-
-```text
-already stopped (endpoint not listening)
-```
-
-這會被視為成功。
+在 Windows 上，如果在工作器已經退出後傳送 `stop`，可能會印出
+`already stopped (endpoint not listening)`，這會被視為成功；此「已停止」
+行為的平台限制見 [stop --format json](#stop---format-json)。
 
 ## 主控台狀態輸出
 
@@ -1726,7 +1808,7 @@ already stopped (endpoint not listening)
 
 ## CSV 輸出
 
-未使用 `--streaming` 時，如果省略 `--csv`，記錄器會寫入 `data` 下的 UTC+8 時間戳記檔案，例如 `data/2026-05-11-14-30-05.csv`。傳送 `--csv PATH` 會繼續寫入該確切路徑。傳送 `--no-csv` 會明確停用 CSV writer、CSV 檔案及僅供 CSV 使用的父目錄建立；此選項不可與 `--csv` 同時使用。
+未使用 `--streaming` 時，如果省略 `--csv`，工作器會寫入 `data` 下的 UTC+8 時間戳記檔案，例如 `data/2026-05-11-14-30-05.csv`。傳送 `--csv PATH` 會繼續寫入該確切路徑。傳送 `--no-csv` 會明確停用 CSV writer、CSV 檔案及僅供 CSV 使用的父目錄建立；此選項不可與 `--csv` 同時使用。
 
 CSV 是 Meters-specific artifact。`--streaming --json` 選用 Run-bound Streaming，只有明確指定 `--csv PATH` 才會寫入 CSV。也允許 `--streaming --no-csv`；格式參數不會啟用存檔。未使用 Streaming 而由 Orchestrator 儲存資料時，可使用 `--no-csv --status-format jsonl`。JSONL 本身不改變 CSV 預設。
 
@@ -1762,7 +1844,7 @@ Full CSV 欄位：
 - 如果未出現 VISA 資源，請確認 VISA 執行階段已安裝，且儀器在廠商連線工具中是可見的。
 - 如果量測或 query 收到預期外的 identity-like 回應、回應在不同指令之間看起來
   錯配或錯位，或執行期間儀器狀態非預期地改變，請先確認是否有其他 Meters CLI、
-  WebUI、logger、測試程序或外部 VISA 應用程式正在存取同一個實體儀器。先停止
+  WebUI、工作器、測試程序或外部 VISA 應用程式正在存取同一個實體儀器。先停止
   競爭中的 controller，再調查其他原因。
 - 如果 `list-resources` 顯示過期的快取資源，請執行 `list-resources --live-only` 來隱藏過期的項目。當需要檢查過期資源錯誤時，請使用 `list-resources --verify`。
 - 如果 CLI 指示無法開啟 CSV 輸出檔案，請關閉 Excel 或任何其他程序中的該檔案，或選擇不同的 `--csv` 路徑。

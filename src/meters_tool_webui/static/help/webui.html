@@ -68,7 +68,7 @@ measurement workflow.</p>
 </tbody>
 </table>
 <p>This guide covers Browser WebUI and Desktop. For CLI instructions, open PowerShell in the extracted release folder and run <code>.\meters-tool.exe user-guide --lang en</code> to open the bundled offline CLI guide.</p>
-<h2 id="what-the-webui-desktop-interface-does">What The WebUI / Desktop Interface Does</h2>
+<h2 id="what-the-webui-desktop-interface-does">What the WebUI / Desktop Interface Does</h2>
 <p>Meters Tool provides the same local acquisition interface either in the Electron
 Desktop application window or in a normal browser through the WebUI launcher.
 It can:</p>
@@ -82,7 +82,7 @@ It can:</p>
 </ul>
 <p>The WebUI runs on the same Windows computer that has access to the instrument.
 It is not a cloud service.</p>
-<h2 id="choose-desktop-or-browser-webui">Choose Desktop Or Browser WebUI</h2>
+<h2 id="choose-desktop-or-browser-webui">Choose Desktop or Browser WebUI</h2>
 <h3 id="desktop-application">Desktop Application</h3>
 <p>For a release build, extract <code>meters-tool-&lt;version&gt;-windows-x64.zip</code>, open the
 extracted <code>meters-tool-&lt;version&gt;</code> application directory, and double-click:</p>
@@ -105,10 +105,16 @@ treated as a port owner and is not reused.</p>
 <p>During normal startup no port window or Start action is required. After startup,
 a small launcher window shows the running URL and <code>Quit</code>. Use <code>Quit</code> when you
 are done so active-run cleanup can finish before the local server closes.</p>
-<p>Only when all automatic candidates are unavailable does the full port window
-appear. A candidate is unavailable when it is occupied or when Windows refuses
-to bind it. Enter another port from <code>1</code> through <code>65535</code> and click <code>Start</code>. Each
-manual retry tries only that port once and leaves the window open if it fails.</p>
+<p>Automatic search skips only ports that are already occupied or whose bind
+Windows refuses for permission reasons; any other bind error ends startup
+immediately with a <code>Start failed</code> message. Only when all automatic candidates
+are skipped that way does the full port window appear, with a
+<code>Use default port 8767</code> checkbox (re-checking it resets the port to <code>8767</code>),
+the URL, <code>Start</code>, and <code>Quit</code>. Enter another port from <code>1</code> through <code>65535</code> and
+click <code>Start</code>. Each manual retry tries only that port once and leaves the
+window open if it fails. If the launcher was started with a fixed port that
+conflicts, it shows the error and then exits and its window closes; start it
+again with a different port.</p>
 <p>If the browser does not open automatically, open this address manually:</p>
 <pre><code class="language-text">http://127.0.0.1:8767/
 </code></pre>
@@ -192,7 +198,7 @@ form, run, Live data, or status.
 In Electron Desktop, <code>System</code> also keeps the native window UI aligned with the
 operating-system appearance. Selecting <code>Light</code> or <code>Dark</code> applies that preference
 to the native window UI as well, and Desktop restores it on later starts.</p>
-<h2 id="choosing-an-execution-mode">Choosing An Execution Mode</h2>
+<h2 id="choosing-an-execution-mode">Choosing an Execution Mode</h2>
 <p>Open <code>Device options</code> and choose one <code>Execution mode</code>:</p>
 <table>
 <thead>
@@ -222,10 +228,10 @@ to the native window UI as well, and Desktop restores it on later starts.</p>
 </table>
 <ul>
 <li>Simulate requires selecting 34460A or 34461A under <code>Simulation model</code>.</li>
-<li>In Simple simulation, leave <code>Max samples</code> blank to run until Stop, or enter a count to end naturally after that many readings. No hidden sample cap is applied.</li>
+<li>In Simulate with a non-custom trigger mode, leave <code>Max samples</code> blank to run until Stop, or enter a count to end naturally after that many readings. No hidden sample cap is applied. In Custom modes <code>Max samples</code> is hidden; the reading count is Trigger count x Sample count.</li>
 <li>Dry-run requires a <code>Planning model</code>. <code>Start</code> changes to <code>Preview plan</code>; the plan appears in Status details. Previewing clears samples left on screen by an earlier run.</li>
 </ul>
-<p>Execution mode is page-local and cannot be changed while a Start or Preview request is pending or a run is active. Reloading always returns to Real. Simulation and dry-run are useful no-hardware checks, not live-hardware validation evidence.</p>
+<p>Execution mode is page-local and cannot be changed while a Start, Preview, or Error Queue request is pending or a run is active. Reloading always returns to Real. Simulation and dry-run are useful no-hardware checks, not live-hardware validation evidence.</p>
 <h2 id="first-run">First Run</h2>
 <p>Use this flow for a basic immediate measurement:</p>
 <p>Before a real live run, ensure no other Meters CLI, WebUI, logger, test
@@ -252,7 +258,7 @@ state. Meters Tool does not enforce this with an automatic lock.</p>
 </ol>
 <p>Only one run can be active at a time. Starting a new run clears the displayed
 recent samples from the previous run.</p>
-<h2 id="read-the-scpi-error-queue">Read The SCPI Error Queue</h2>
+<h2 id="read-the-scpi-error-queue">Read the SCPI Error Queue</h2>
 <ol>
 <li>For a live query, select or enter a <code>VISA resource</code>.</li>
 <li>Open the <code>Device options</code> gear and choose the <code>VISA Backend</code>, <code>Execution mode</code> and model as needed.</li>
@@ -262,7 +268,7 @@ recent samples from the previous run.</p>
 </ol>
 <p><strong>Note:</strong> Each query removes one queued error. Reading stops at the first No error reply or at the limit. If the last reply is an error, the queue may still contain errors.</p>
 <p>Run the diagnostic between measurements. In Simulate or Dry-run, select a supported model to read a simulated queue or preview queries without connecting to an instrument.</p>
-<h2 id="choosing-a-trigger-mode">Choosing A Trigger Mode</h2>
+<h2 id="choosing-a-trigger-mode">Choosing a Trigger Mode</h2>
 <p>Choose the trigger mode by deciding <strong>what should start a capture</strong> and whether
 you need simple readings or a buffered custom acquisition.</p>
 <table>
@@ -286,8 +292,8 @@ you need simple readings or a buffered custom acquisition.</p>
 </tr>
 <tr>
 <td><code>External</code></td>
-<td>In <code>Real</code>, a fixture, DUT, PLC, or other hardware signal should synchronize readings.</td>
-<td><code>Real</code> waits for physical external trigger edges; <code>Simulate</code> uses automatic virtual triggers.</td>
+<td>A fixture, DUT, PLC, or other hardware signal should synchronize readings.</td>
+<td>Simple readings on each external trigger (see External triggers below).</td>
 </tr>
 <tr>
 <td><code>Immediate custom</code></td>
@@ -301,8 +307,8 @@ you need simple readings or a buffered custom acquisition.</p>
 </tr>
 <tr>
 <td><code>External custom</code></td>
-<td>In <code>Real</code>, each physical trigger event should drive a defined buffered acquisition.</td>
-<td>Buffered custom acquisition controlled by physical edges in <code>Real</code>, or automatic virtual triggers in <code>Simulate</code>.</td>
+<td>Each external trigger event should drive a defined buffered acquisition.</td>
+<td>Buffered custom acquisition per external trigger (see External triggers below).</td>
 </tr>
 </tbody>
 </table>
@@ -384,7 +390,7 @@ Simulation Trigger Interval setting is needed. External Custom generates
 <code>sample_count</code> readings per virtual trigger. WebUI simulation keeps its existing
 non-streaming execution. These virtual triggers do not validate physical
 External edge timing.</p>
-<p>Do not change trigger timing, trigger delay, NPLC, Auto Range, Auto Zero, VM
+<p>Do not change trigger timing, trigger delay, NPLC, Auto range, Auto Zero, VM
 Comp, or current terminal settings unless the measurement setup requires it and
 the operator understands the effect on the instrument.</p>
 <h2 id="settings-reference">Settings Reference</h2>
@@ -442,7 +448,7 @@ the Status log and adjust the field it names.</p>
 </tbody>
 </table>
 <p>Choose the backend in <code>Device options</code> (gear). The choice applies to Scan Device, resource verification and Start in WebUI and Desktop. System VISA never silently falls back to <code>@py</code>. USB with <code>@py</code>, 34460A TCPIP and other backends are unsupported.</p>
-<p>Changing backend clears the previous scan and resource address; scan again or enter a known resource. The backend selector is locked during pending Start/Preview and active runs.</p>
+<p>Changing backend clears the previous scan and resource address; scan again or enter a known resource. The backend selector is locked during pending Start/Preview/Error Queue requests and active runs.</p>
 <p>The <code>Supported devices</code> panel has a separate backend filter. It initially follows the current communication backend; changing the filter changes only the Model/Connections list, not the run settings.</p>
 <h4 id="choose-an-expected-model">Choose an expected model</h4>
 <table>
@@ -475,12 +481,20 @@ the Status log and adjust the field it names.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>CSV output</code>, <code>CSV path</code></td>
-<td>Checked by default. While enabled, <code>CSV path</code> is where readings will be written. Use <code>Select</code> to choose a folder and let the WebUI generate a timestamped file name, or type a specific file path before clicking <code>Start</code>.</td>
+<td><code>Timeout ms</code></td>
+<td>VISA I/O timeout for instrument commands and reads. Blank uses the default <code>5000</code>; accepted range is <code>100</code> to <code>600000</code>. This is not the trigger wait (<code>Trigger timeout ms</code>) and not the Frequency measurement <code>Timeout</code> in Measurement options.</td>
 </tr>
 <tr>
-<td>Run count and sample limits</td>
-<td>Run count and sample limit fields control how long a run can continue. Keep new setups bounded while checking wiring, measurement type, and trigger behavior.</td>
+<td><code>Trigger timeout ms</code></td>
+<td>How long trigger workflows wait before the protective timeout/re-arm path. Blank uses the default <code>10000</code>. Shown for trigger modes that wait.</td>
+</tr>
+<tr>
+<td><code>Max samples</code></td>
+<td>Non-custom trigger modes only: blank runs until Stop, or enter a count to end after that many readings. Keep new setups bounded while checking wiring, measurement type, and trigger behavior. Custom modes use Trigger count x Sample count instead.</td>
+</tr>
+<tr>
+<td><code>CSV output</code>, <code>CSV path</code></td>
+<td>Checked by default; see <a href="#csv-output">CSV Output</a> for format, time columns, path selection, and opening the file.</td>
 </tr>
 </tbody>
 </table>
@@ -530,7 +544,7 @@ the Status log and adjust the field it names.</p>
 </tr>
 <tr>
 <td>Manual range</td>
-<td>Manual range fields are used when Auto Range is disabled. Choose a range that safely covers the expected signal.</td>
+<td>Manual range fields are used when Auto range is disabled. Choose a range that safely covers the expected signal.</td>
 </tr>
 <tr>
 <td><code>NPLC</code></td>
@@ -538,11 +552,11 @@ the Status log and adjust the field it names.</p>
 </tr>
 <tr>
 <td><code>Auto zero</code></td>
-<td>Controls offset handling for DC and resistance measurements. It can improve accuracy but may slow readings. Leave it at the normal setup value unless the measurement procedure calls for a change.</td>
+<td>Offset handling where supported: <code>On</code>, <code>Off</code>, or <code>Once</code> (see note below).</td>
 </tr>
 <tr>
 <td><code>AC filter</code></td>
-<td>Applies to AC voltage, AC current, Frequency, and Period. For AC voltage and AC current, <code>Keep current setting</code> leaves the instrument's current filter unchanged. Frequency and Period select <code>20 Hz</code> by default; the summary may show this as <code>&gt;20 Hz</code>.</td>
+<td>AC voltage, AC current, Frequency, and Period (see note below).</td>
 </tr>
 <tr>
 <td><code>Gate time</code></td>
@@ -562,18 +576,36 @@ the Status log and adjust the field it names.</p>
 </tr>
 <tr>
 <td><code>DCV input Z</code></td>
-<td>Appears for DC voltage and DC voltage ratio. <code>Default</code> leaves the current instrument setting unchanged, <code>10M</code> selects 10 MOhm, and <code>Auto</code> enables the instrument automatic/high-impedance behavior. Keep <code>Default</code> unless the measurement procedure requires another input impedance.</td>
+<td>DC voltage and DC voltage ratio only (see note below).</td>
 </tr>
 <tr>
 <td>DC voltage ratio</td>
-<td>DC voltage ratio is a specialized measurement mode. Use it only when the test setup explicitly requires ratio measurement.</td>
+<td>Specialized measurement; use only when the test setup explicitly requires ratio measurement. On 34460A it is open only on USB / System VISA.</td>
 </tr>
 <tr>
 <td><code>VM Comp slope</code></td>
-<td>Controls the rear-panel VM Comp output pulse slope. <code>Leave unchanged</code> preserves the current setting; choose <code>Pos</code> or <code>Neg</code> only when the test setup explicitly uses the VM Comp output.</td>
+<td>Rear-panel VM Comp output pulse slope (see note below).</td>
 </tr>
 </tbody>
 </table>
+<p>Notes:</p>
+<ul>
+<li><code>Auto zero</code>: <code>On</code>/<code>Off</code>/<code>Once</code> are offered for DC current, DC voltage, and
+  2-wire resistance. <code>Once</code> performs a single zero (offset) measurement instead
+  of re-zeroing for every reading. DC voltage ratio offers only <code>On</code>; AC,
+  Frequency, Period, and 4-wire resistance do not offer Auto zero. It can
+  improve accuracy but may slow readings; leave it at the normal setup value
+  unless the measurement procedure calls for a change.</li>
+<li><code>AC filter</code>: for AC voltage and AC current, <code>Keep current setting</code> leaves the
+  instrument's current filter unchanged. Frequency and Period select <code>20 Hz</code>
+  by default; the summary may show this as <code>&gt;20 Hz</code>.</li>
+<li><code>DCV input Z</code>: <code>Default</code> leaves the current instrument setting unchanged,
+  <code>10M</code> selects 10 MOhm, and <code>Auto</code> enables the instrument
+  automatic/high-impedance behavior. Keep <code>Default</code> unless the measurement
+  procedure requires another input impedance.</li>
+<li><code>VM Comp slope</code>: <code>Leave unchanged</code> preserves the current setting; choose
+  <code>Pos</code> or <code>Neg</code> only when the test setup explicitly uses the VM Comp output.</li>
+</ul>
 <h3 id="trigger-settings">Trigger Settings</h3>
 <table>
 <thead>
@@ -691,7 +723,7 @@ the Status log and adjust the field it names.</p>
 </tr>
 <tr>
 <td><code>Full</code></td>
-<td>Previous ten-column layout with metadata</td>
+<td>Previous ten-column layout: <code>timestamp_utc_plus_8,measurement_type,value,unit,trigger_id,trigger_source,trigger_metadata,measurement_metadata,resource_id,status</code> — choose it when you need trigger/measurement metadata, the resource, or per-reading status</td>
 </tr>
 </tbody>
 </table>
@@ -726,7 +758,7 @@ the Status log and adjust the field it names.</p>
 <li>After the run stops and has a CSV path, click <code>Open CSV</code> to open the last completed run's CSV with the Windows default application.</li>
 </ol>
 <p>Clearing CSV output disables the path, Select, format and time-column controls without clearing their values; re-enabling it restores them. Disabling CSV does not affect Live data, captured samples, status, Stop or cleanup. Open CSV is disabled during a run or after a no-CSV run.</p>
-<h2 id="stop-and-exit">Stop And Exit</h2>
+<h2 id="stop-and-exit">Stop and Exit</h2>
 <h3 id="desktop-application_1">Desktop Application</h3>
 <p>Use <code>Stop</code> when intentionally ending the current acquisition run. When finished
 with Desktop, close the Desktop application window normally. Desktop requests
@@ -736,7 +768,9 @@ not complete, wait for cleanup to finish and then close the window again.</p>
 <p>Use <code>Stop</code> to stop the active acquisition run. The WebUI keeps the latest
 readings visible after the run stops so you can review them. Then use <code>Quit</code> in
 the small running launcher window to stop the local WebUI server and close the
-launcher. Closing only the browser tab does not stop the server.</p>
+launcher. Closing only the browser tab does not stop the server. If <code>Quit</code>
+reports <code>Shutdown incomplete</code>, cleanup has not finished and the launcher stays
+open: wait for cleanup to finish, then click <code>Quit</code> again.</p>
 <h2 id="common-problems">Common Problems</h2>
 <h3 id="the-browser-webui-does-not-open">The Browser WebUI does not open</h3>
 <p>Open the running URL shown in the launcher window. The default starting address
@@ -746,12 +780,11 @@ is:</p>
 <p>If the page still does not load, return to the launcher and check whether it
 shows a startup error.</p>
 <h3 id="the-launcher-says-the-port-is-already-in-use">The launcher says the port is already in use</h3>
-<p>The default launcher mode automatically tries the next port. This also applies
-when another Meters Tool WebUI owns the port, because separate instances may be
-needed for different instruments. A port that Windows also refuses to bind is
-skipped the same way. A fixed <code>--port</code> reports the conflict without
-incrementing. If the automatic 100-port search is exhausted, enter another
-legal port in the fallback window; each manual retry tries only that port.</p>
+<p>Check whether the full port window appeared (automatic candidates exhausted) or
+the launcher window closed after <code>Start failed</code> (fixed-port conflict or another
+bind error). The port rules are in <a href="#browser-webui">Browser WebUI</a> above: enter
+another legal port in the fallback window, or relaunch with a different fixed
+port.</p>
 <h3 id="scan-device-finds-nothing">Scan Device finds nothing</h3>
 <p>Check that:</p>
 <ul>
@@ -762,22 +795,32 @@ legal port in the fallback window; each manual retry tries only that port.</p>
 </ul>
 <p>You can still type a known VISA resource manually.</p>
 <h3 id="scan-device-cannot-infer-the-model">Scan Device cannot infer the model</h3>
-<p>Leave <code>Expected model</code> on Auto-detect and click <code>Start</code>; the backend performs a
-fresh IDN preflight. Require a model only when you intentionally want Start to
-fail unless the connected instrument reports 34460A or 34461A.</p>
+<p>If the scan shows that no registered model matched this instrument, Core will
+reject unsupported live runs. First confirm the instrument is a supported model
+on a supported connection and backend (see
+<a href="supported-models.html">Supported Models</a>). <code>Start</code> still performs a
+fresh IDN preflight, which helps only if the IDN was temporarily unreadable
+during the scan; if the IDN still cannot be identified at Start, the run is
+rejected. Selecting <code>Require 34460A</code> or <code>Require 34461A</code> does not unlock an
+unidentified or unsupported instrument.</p>
 <h3 id="start-says-the-selected-model-does-not-match-the-idn">Start says the selected model does not match the IDN</h3>
 <p>Select the model named in the message from <code>Device options</code>, or return
 <code>Expected model</code> to Auto-detect. This means the connected instrument IDN clearly
 matched a supported model different from the required WebUI model.</p>
 <h3 id="start-is-blocked">Start is blocked</h3>
-<p>If <code>Start</code> or <code>Preview plan</code> is blocked, check the selected <code>Execution mode</code>:</p>
+<p>If <code>Start</code> or <code>Preview plan</code> is blocked or disabled, check the selected
+<code>Execution mode</code>:</p>
 <ul>
 <li><code>Real</code>: Make sure <code>VISA resource</code> is filled in.</li>
 <li><code>Simulate</code>: Make sure a <code>Simulation model</code> is selected. No VISA resource is required.</li>
 <li><code>Dry-run</code>: Make sure a <code>Planning model</code> is selected and use <code>Preview plan</code>. No VISA resource is required.</li>
 </ul>
-<p>For all modes, make sure highlighted settings have valid values. The Status log
-shows the setting that needs attention.</p>
+<p>Also hover over the disabled <code>Start</code> button: when the current connection,
+backend, measurement, or trigger combination is outside the supported range,
+the button tooltip names the reason and the Status log may show nothing. Check
+<code>Supported devices</code> and the <code>VISA Backend</code> selection against
+<a href="supported-models.html">Supported Models</a>. For other blocked settings,
+the Status log shows the highlighted setting that needs attention.</p>
 <h3 id="open-csv-is-disabled">Open CSV is disabled</h3>
 <p><code>Open CSV</code> is disabled until a CSV-enabled run stops and a completed CSV path is
 available. It also stays disabled while a run is active or when <code>CSV output</code>
@@ -787,13 +830,16 @@ was cleared.</p>
 signal. If the trigger signal is missing, the run can wait or re-arm according to the configured
 timeout behavior.</p>
 <h2 id="operator-safety-notes">Operator Safety Notes</h2>
+<p>Before and during a run, check:</p>
 <ul>
-<li>Confirm the instrument input wiring and current terminal before measuring
-  current.</li>
-<li>Use immediate mode first when checking a new setup.</li>
-<li>Keep Auto Range enabled unless a fixed range is required.</li>
-<li>In <code>Real</code> mode, treat external trigger wiring and polarity as part of the measurement setup.</li>
-<li>Stop the run before disconnecting the instrument when practical.</li>
+<li>[ ] No other CLI, WebUI, logger, test process, or VISA application controls
+  the same instrument.</li>
+<li>[ ] Input wiring and current terminal match the selected measurement.</li>
+<li>[ ] New setups start in Immediate mode with <code>Auto range</code> enabled, unless a
+  fixed range is required.</li>
+<li>[ ] In <code>Real</code> mode, external trigger wiring and polarity are part of the
+  measurement setup.</li>
+<li>[ ] The run is stopped before disconnecting the instrument, when practical.</li>
 </ul>
     </main>
 

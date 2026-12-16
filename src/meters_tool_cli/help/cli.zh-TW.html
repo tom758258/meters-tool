@@ -108,7 +108,7 @@ WebUI／Desktop 在非 Streaming 模式下也採用相同的 Simple 模擬筆數
 已完成實機驗證的證據。</p>
 <h2 id="首次實機執行">首次實機執行</h2>
 <p>在檢查新的電腦、VISA 執行階段、連線或儀器設定時，請使用此流程。</p>
-<p>進行實機執行前，請確認沒有其他 Meters CLI、WebUI、logger、測試程序或外部 VISA 應用程式正在控制同一台實體儀器。同時控制可能干擾 SCPI 回應或儀器狀態。Meters Tool 不會以自動鎖定強制此前提。</p>
+<p>進行實機執行前，請確認沒有其他 Meters CLI、WebUI、工作器、測試程序或外部 VISA 應用程式正在控制同一台實體儀器。同時控制可能干擾 SCPI 回應或儀器狀態。Meters Tool 不會以自動鎖定強制此前提。</p>
 <ol>
 <li>開啟 Keysight 34460A 或 34461A 電源並將其連接至電腦。</li>
 <li>列出目前能回應 <code>*IDN?</code> 指令的資源：</li>
@@ -145,13 +145,13 @@ WebUI／Desktop 在非 Streaming 模式下也採用相同的 Simple 模擬筆數
 <p>CLI 預設使用電腦的 System VISA runtime，例如 Keysight IO Libraries Suite 或 NI-VISA。使用 <code>--visa-library "@py"</code> 可選擇隨程式提供的 PyVISA-py 後端，用於 34461A TCPIP；Windows 執行檔也支援此選擇。backend 選擇不會改變或擴充 Product 支援。</p>
 <h2 id="讀取-scpi-error-queue">讀取 SCPI Error Queue</h2>
 <p>請指定支援連線的 VISA 資源。查詢前先停止儀器上的量測，並確認只有你正在控制該台儀器。</p>
-<pre><code class="language-powershell">meters-tool read-errors --resource &quot;&lt;VISA_RESOURCE&gt;&quot; --max-reads 20
+<pre><code class="language-powershell">.\meters-tool.exe read-errors --resource &quot;&lt;VISA_RESOURCE&gt;&quot; --max-reads 20
 </code></pre>
 <p>每次 <code>SYST:ERR?</code> 查詢會移除一筆佇列中的錯誤。指令在第一次收到 No error 回覆，
 或達到最大讀取次數時停止。上限預設為 20 次。若最後一次讀取仍回傳錯誤，佇列可能還有其他錯誤。
 使用 <code>--json</code> 可輸出單一結構化結果。連線使用 PyVISA-py 時，請加上 <code>--visa-library @py</code>。</p>
-<p>使用 <code>meters-tool read-errors --simulate --model 34461A</code> 可讀取模擬佇列。
-使用 <code>meters-tool read-errors --dry-run --model 34461A</code> 可在未連接儀器的情況下預覽查詢。</p>
+<p>使用 <code>.\meters-tool.exe read-errors --simulate --model 34461A</code> 可讀取模擬佇列。
+使用 <code>.\meters-tool.exe read-errors --dry-run --model 34461A</code> 可在未連接儀器的情況下預覽查詢。</p>
 <h2 id="選擇量測類型">選擇量測類型</h2>
 <p>請選擇與儀器接線及待測訊號相符的量測類型：</p>
 <ul>
@@ -277,111 +277,161 @@ Worker 可能仍能正常回應並接受既有 Stop 指令；持續等待不一�
 <thead>
 <tr>
 <th>參數</th>
+<th>預設／建議</th>
 <th>說明</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>--resource</code></td>
-<td>是儀器的 VISA 位址。請使用 <code>list-resources --live-only</code> 回傳的值，或由操作人員提供的已知資源。在 PowerShell 範例中，設定一次 <code>$env:METER_RESOURCE</code> 並傳遞 <code>--resource "$env:METER_RESOURCE"</code>，以便複製的命令能繼續使用選定的儀器。</td>
+<td>執行時必填</td>
+<td>儀器的 VISA 位址。</td>
 </tr>
 <tr>
 <td><code>--visa-library</code></td>
-<td>用於選擇 VISA backend。省略時使用 System VISA；34461A TCPIP 可選擇 <code>"@py"</code>。選擇 backend 不會解鎖未支援的型號、transport、量測或其他 Product 支援。</td>
-</tr>
-<tr>
-<td><code>list-resources --verify</code>、<code>--live-only</code></td>
-<td>會開啟偵測到的 VISA 資源並查詢 <code>*IDN?</code>。<code>list-resources --live-only</code> 暗示了驗證並隱藏過期的項目。ASRL/RS-232 驗證使用短暫的有界限逾時，因此過期的序列埠項目不會阻擋後續的 USB 或 TCPIP 資源。序列埠結束字元選項 <code>--serial-read-termination</code> 與 <code>--serial-write-termination</code> 是僅用於 ASRL 驗證的 CLI 偵測相容性設定；它們不是擷取設定。</td>
+<td>System VISA</td>
+<td>選擇 VISA backend；34461A TCPIP 可選擇 <code>"@py"</code>。</td>
 </tr>
 <tr>
 <td><code>--csv</code>、<code>--no-csv</code></td>
-<td>是輸出檔案路徑。明確指定空字串或僅含空白的路徑，會在連線或建立檔案前以結束碼 <code>2</code> 拒絕，Dry-run 亦同。未使用 <code>--streaming</code> 時，若省略此項，CLI 會自動建立一個帶有時間戳記的 CSV 路徑。當您需要可預測的檔案位置以便進行檢閱或自動化處理時，請使用明確的路徑。可使用 <code>--no-csv</code> 停用本次 CSV 輸出；<code>--csv</code> 與 <code>--no-csv</code> 不可同時使用。預設 CSV 格式是 <code>data</code>；選擇 <code>--csv-format full</code> 可保留原有十欄，並可選用 <code>--csv-time-columns elapsed,delta</code>。</td>
+<td><code>data</code> 下的時間戳記 CSV（非 Streaming）</td>
+<td>輸出檔案路徑，或停用本次 CSV 輸出。</td>
 </tr>
 <tr>
 <td><code>--max-samples</code></td>
-<td>用來限制簡單作業的執行次數。在進行快速功能健檢與驗證時請使用它，讓指令能自行停止。</td>
+<td>未設定（無上限）</td>
+<td>限制簡單作業的執行次數；快速功能健檢與驗證時建議使用。</td>
 </tr>
 </tbody>
 </table>
+<p>附註：</p>
+<ul>
+<li><code>--resource</code> 請使用 <code>list-resources --live-only</code> 回傳的值，或由操作人員提供的已知資源。在 PowerShell 範例中，設定一次 <code>$env:METER_RESOURCE</code> 並傳遞 <code>--resource "$env:METER_RESOURCE"</code>，以便複製的命令能繼續使用選定的儀器。</li>
+<li>選擇 backend 不會解鎖未支援的型號、transport、量測或其他 Product 支援。</li>
+<li>明確指定空字串或僅含空白的 <code>--csv</code> 路徑，會在連線或建立檔案前以結束碼 <code>2</code> 拒絕，Dry-run 亦同。需要可預測的檔案位置時請使用明確路徑；<code>--csv</code> 與 <code>--no-csv</code> 不可同時使用。預設 CSV 格式是 <code>data</code>；選擇 <code>--csv-format full</code> 可保留原有十欄，並可選用 <code>--csv-time-columns elapsed,delta</code>。</li>
+</ul>
+<h3 id="資源探測">資源探測</h3>
+<p><code>list-resources</code> 是獨立的探測指令，不是執行設定：</p>
+<table>
+<thead>
+<tr>
+<th>參數</th>
+<th>預設／建議</th>
+<th>說明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>list-resources --verify</code>、<code>--live-only</code></td>
+<td>單純列出</td>
+<td>會開啟偵測到的 VISA 資源並查詢 <code>*IDN?</code>；<code>--live-only</code> 暗示驗證並隱藏過期項目。</td>
+</tr>
+</tbody>
+</table>
+<p>ASRL/RS-232 驗證使用短暫的有界限逾時，因此過期的序列埠項目不會阻擋後續的 USB 或 TCPIP 資源。序列埠結束字元選項 <code>--serial-read-termination</code> 與 <code>--serial-write-termination</code> 是僅用於 ASRL 驗證的 CLI 偵測相容性設定；它們不是擷取設定。</p>
 <h3 id="量測設定">量測設定</h3>
 <table>
 <thead>
 <tr>
 <th>參數</th>
+<th>預設／建議</th>
 <th>說明</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>--auto-range</code></td>
-<td>（自動量程）讓儀器自行選擇量程。除非量測設定要求固定量程，否則請保持啟用自動量程。</td>
+<td><code>on</code></td>
+<td>（自動量程）讓儀器自行選擇量程；除非量測設定要求固定量程，否則保持啟用。</td>
 </tr>
 <tr>
 <td><code>--range</code></td>
-<td>當自動量程停用時，使用 <code>--range</code> 來選擇手動量程。請選擇一個能安全涵蓋預期訊號的量程。</td>
+<td>未設定</td>
+<td>自動量程停用時的手動量程；請選擇能安全涵蓋預期訊號的量程。</td>
 </tr>
 <tr>
 <td><code>--nplc</code></td>
-<td>控制直流與電阻量測的積分時間。較高的數值速度較慢，但可能更穩定。AC、頻率與週期模式僅接受中性的預設值，因為它們不會寫入 NPLC SCPI 指令。</td>
+<td><code>1.0</code></td>
+<td>直流與電阻量測的積分時間；較高的數值速度較慢，但可能更穩定。</td>
 </tr>
 <tr>
 <td><code>--auto-zero</code></td>
-<td>(自動歸零) 控制直流與電阻量測的偏移處理。它可以提高精確度，但可能會減慢讀取速度。AC、頻率與週期模式不會寫入 Auto Zero SCPI 指令。</td>
+<td><code>on</code></td>
+<td>（自動歸零）支援的直流與電阻量測的偏移處理；可提高精確度，但可能減慢讀取速度。</td>
 </tr>
 <tr>
 <td><code>--ac-bandwidth-hz</code></td>
-<td>(交流頻寬/濾波器) 適用於交流電壓、交流電流、頻率與週期。頻率與週期省略此選項時預設為 <code>20</code> Hz。</td>
+<td>AC：保持目前設定；頻率與週期：<code>20</code> Hz</td>
+<td>（交流頻寬/濾波器）適用於交流電壓、交流電流、頻率與週期。</td>
 </tr>
 <tr>
 <td><code>--gate-time-s</code></td>
-<td>僅適用於頻率與週期。可選 <code>0.01</code>、<code>0.1</code> 或 <code>1</code> 秒；預設為 <code>0.1</code> 秒。</td>
+<td><code>0.1</code> 秒</td>
+<td>僅適用於頻率與週期；可選 <code>0.01</code>、<code>0.1</code> 或 <code>1</code> 秒。</td>
 </tr>
 <tr>
 <td><code>--freq-period-timeout</code></td>
-<td>僅適用於頻率。除非量測程序要求 <code>1s</code> 行為，否則請保持預設的 <code>auto</code>。週期不會傳送逾時指令；搭配週期明確指定此選項將被拒絕。</td>
+<td><code>auto</code></td>
+<td>僅適用於頻率；除非量測程序要求 <code>1s</code> 行為，否則保持 <code>auto</code>。</td>
 </tr>
 <tr>
 <td><code>--current-terminal</code></td>
-<td>(電流端子) 適用於電流量測。請與儀器上實際使用的電流端子保持一致。</td>
+<td>未設定</td>
+<td>（電流端子）請與儀器上實際使用的電流端子保持一致。</td>
 </tr>
 <tr>
 <td><code>--dcv-input-impedance</code></td>
-<td>適用於直流電壓與直流電壓比。<code>default</code> 會保留儀器目前設定，<code>10m</code> 選擇 10 MOhm，<code>auto</code> 則啟用儀器的自動／高輸入阻抗行為。除非量測程序要求其他輸入阻抗，否則保持 <code>default</code>。</td>
+<td><code>default</code></td>
+<td>僅適用於直流電壓與直流電壓比。</td>
 </tr>
 <tr>
 <td><code>--vm-comp-slope</code></td>
-<td>控制後面板 VM Comp 輸出脈衝的斜率。省略此選項會保持 VM Comp 不變；只有測試設定明確使用該輸出時，才選擇 <code>pos</code> 或 <code>neg</code>。</td>
+<td>未設定（保持不變）</td>
+<td>後面板 VM Comp 輸出脈衝斜率；只有測試設定明確使用該輸出時，才選擇 <code>pos</code> 或 <code>neg</code>。</td>
 </tr>
 </tbody>
 </table>
+<p>量測附註：</p>
+<ul>
+<li>AC、頻率與週期模式僅接受中性的 <code>--nplc</code> 預設值，因為它們不會寫入 NPLC SCPI 指令。</li>
+<li>Auto Zero 例外：DCV 比率僅接受預設/啟用（on）行為；4 線電阻、AC、頻率與週期模式不會寫入 Auto Zero SCPI 指令；<code>--auto-zero once</code> 僅適用於 DC 電流、DC 電壓與 2 線電阻。</li>
+<li>週期不會傳送逾時指令；搭配週期明確指定 <code>--freq-period-timeout</code> 將被拒絕。</li>
+<li>電流端子配對：34460A 拒絕 <code>--current-terminal</code> 選擇。34461A 的 10 A 量程需要 <code>--current-terminal 10</code>，而 <code>--current-terminal 10</code> 僅適用於 10 A 量程。</li>
+<li><code>--dcv-input-impedance default</code> 會保留儀器目前設定，<code>10m</code> 選擇 10 MOhm，<code>auto</code> 則啟用儀器的自動／高輸入阻抗行為。除非量測程序要求其他輸入阻抗，否則保持 <code>default</code>。</li>
+</ul>
 <h3 id="觸發設定">觸發設定</h3>
 <table>
 <thead>
 <tr>
 <th>參數</th>
+<th>預設／建議</th>
 <th>說明</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>--hw-trigger-delay-s</code>、<code>--hw-trigger-slope</code></td>
-<td>對外部觸發模式而言，<code>--hw-trigger-delay-s</code> 設定觸發後的延遲，<code>--hw-trigger-slope</code> 選擇實體觸發邊緣。請與實際連接的觸發訊號源保持一致。</td>
+<td><code>0</code> 秒、<code>neg</code></td>
+<td>外部觸發延遲與實體觸發邊緣；請與實際連接的觸發訊號源保持一致。</td>
 </tr>
 <tr>
 <td><code>--sw-min-interval-ms</code>、<code>--sw-queue-max</code></td>
-<td>對手動軟體觸發作業而言，<code>--sw-min-interval-ms</code> 可限制軟體觸發被接受的最快間隔，<code>--sw-queue-max</code> 則限制排隊等待處理的觸發工作。除非觸發來源或測試程序需要明確的節流或 queue 控制，否則保持預設值。軟體觸發也可以攜帶 metadata；這些 metadata 會隨觸發／sample 輸出記錄，適合標示 DUT、batch 或 step 等識別資訊。</td>
+<td><code>0</code>、<code>0</code>（預設值）</td>
+<td>手動軟體觸發作業的節流與 queue 上限。</td>
 </tr>
 <tr>
 <td><code>--trigger-timeout-ms</code></td>
-<td>(觸發逾時) 控制觸發工作流程在進入保護性逾時路徑前的等待時間。只有在量測設定刻意要等待更長時間時，才調高此值。</td>
+<td><code>10000</code></td>
+<td>（觸發逾時）觸發工作流程在進入保護性逾時路徑前的等待時間。</td>
 </tr>
 </tbody>
 </table>
-<p>若需要指令選項及 CLI 層級的可接受值、範圍與預設值，請執行 <code>meters-tool &lt;command&gt; --help</code>（例如 <code>.\meters-tool.exe start-trigger-record --help</code>）。型號特定的支援與限制仍以 Core 驗證及前述「支援型號」範圍為準。</p>
+<p>除非觸發來源或測試程序需要明確的節流或 queue 控制，否則軟體觸發限制保持預設值。軟體觸發也可以攜帶 metadata；這些 metadata 會隨觸發／sample 輸出記錄，適合標示 DUT、batch 或 step 等識別資訊。只有在量測設定刻意要等待更長時間時，才調高 <code>--trigger-timeout-ms</code>。</p>
+<p>若需要指令選項及 CLI 層級的可接受值、範圍與預設值，請執行 <code>.\meters-tool.exe &lt;command&gt; --help</code>（例如 <code>.\meters-tool.exe start-trigger-record --help</code>）。型號特定的支援與限制仍以 Core 驗證及前述「支援型號」範圍為準。</p>
 <h2 id="自動化-streaming">自動化 Streaming</h2>
 <p>使用 <code>--streaming --json</code>（或 <code>--streaming --status-format jsonl</code>）選用 Run-bound 量測事件與生命週期狀態輸出。Streaming 預設關閉，且必須搭配 JSONL。每個 Worker 執行一次擷取，保留所選模式的觸發及停止行為，既有儀器支援限制仍適用。</p>
 <p>Streaming 只有明確指定 <code>--csv PATH</code> 才保存 CSV。也接受 <code>--streaming --no-csv</code>；單獨設定 CSV 格式不會啟用存檔。Orchestrator 可以顯示或保存接收的 Sample Events。</p>
-<p>無限模擬使用既有 <code>meters-tool stop --port PORT --json</code> 停止，Port 由 Ready 回報；
+<p>無限模擬使用既有 <code>.\meters-tool.exe stop --port PORT --json</code> 停止，Port 由 Ready 回報；
 互動操作也可使用 Ctrl+C。Simple Immediate 模擬保留既有擷取速度，請持續讀取
 stdout，避免在記憶體保留無限增長的樣本清單。External Custom 無限模擬只啟動
 一次 Armed 擷取直到 Stop，不會自動進行有限次數的重新準備循環。
@@ -405,9 +455,9 @@ Stop 會阻止新的虛擬觸發；正常收尾排空時，已保留的緩衝讀
 <p>選用的 <code>elapsed_s</code> 與 <code>delta_t_s</code> 使用 PC CSV Writer 的單調時鐘，單位為秒、三位小數；首筆經過時間為 <code>0.000</code>，首筆間隔留空。同一 Buffered 取回批次共用時間，不代表儀器 ADC 的真實取樣間隔。</p>
 <h2 id="停止執行">停止執行</h2>
 <p>對於有界限的驗證作業，建議使用 <code>--max-samples</code> 讓作業自行停止。</p>
-<p>若要停止正在執行中的工作器 (worker)，請使用下列其中一種停止路徑：</p>
+<p>若要停止正在執行中的工作器，請使用下列其中一種停止路徑：</p>
 <ul>
-<li>在 logger 終端機按下 <code>q</code> 鍵；</li>
+<li>在記錄終端機按下 <code>q</code> 鍵；</li>
 <li>按下 <code>Ctrl+C</code> 或 <code>Ctrl+Break</code>；</li>
 <li>從另一個終端機執行 stop 指令：</li>
 </ul>
@@ -415,11 +465,13 @@ Stop 會阻止新的虛擬觸發；正常收尾排空時，已保留的緩衝讀
 </code></pre>
 <p>停止後，請確認指令已乾淨地退出，並且 CSV 中包含預期的資料列。</p>
 <h2 id="常見問題">常見問題</h2>
-<p>如果找不到 <code>meters-tool.exe</code>，請完整解壓縮 ZIP，開啟版本化發佈資料夾，並確認其中存在 <code>meters-tool.exe</code>。</p>
-<p>如果 <code>list-resources</code> 顯示過期的資源，請使用 <code>list-resources --verify</code> 來查看哪些資源有回應，以及其他資源失敗的原因。如果您只想要對 <code>*IDN?</code> 做出回應的資源，請使用 <code>--live-only</code>。如果 ASRL/RS-232 資源回報了與結束字元相關的過期結果，請使用 <code>--serial-read-termination</code> 或 <code>--serial-write-termination</code> 重試偵測；這些選項僅影響 ASRL 驗證。</p>
-<p>如果找不到任何作用中 (live) 的資源，請檢查儀器電源、USB/LAN/GPIB 連線、VISA 驅動程式的可見度，以及是否有其他程式正在佔用該儀器。</p>
-<p>如果在開啟儀器前作業就被阻擋，請閱讀驗證錯誤訊息，並調整其指出的選項設定。CLI 會在進行實機 I/O 之前驗證常見設定。</p>
-<p>如果硬體觸發作業似乎在等待，請確認實體觸發訊號、斜率 (slope)、延遲 (delay) 與逾時 (timeout) 設定。遺失觸發邊緣 (trigger edges) 訊號會導致作業根據設定的逾時行為繼續等待或重新準備 (re-arm)。</p>
+<ul>
+<li><strong>症狀：</strong>找不到 <code>meters-tool.exe</code>。<strong>先檢查：</strong>完整解壓縮 ZIP，開啟版本化發佈資料夾，並確認其中存在 <code>meters-tool.exe</code>。</li>
+<li><strong>症狀：</strong><code>list-resources</code> 顯示過期的資源。<strong>先檢查：</strong>使用 <code>list-resources --verify</code> 查看哪些資源有回應，以及其他資源失敗的原因；如果只想要對 <code>*IDN?</code> 做出回應的資源，請使用 <code>--live-only</code>。如果 ASRL/RS-232 資源回報了與結束字元相關的過期結果，請使用 <code>--serial-read-termination</code> 或 <code>--serial-write-termination</code> 重試偵測；這些選項僅影響 ASRL 驗證。</li>
+<li><strong>症狀：</strong>找不到任何作用中 (live) 的資源。<strong>先檢查：</strong>儀器電源、USB/LAN 連線、VISA 驅動程式的可見度，以及是否有其他程式正在佔用該儀器。</li>
+<li><strong>症狀：</strong>在開啟儀器前作業就被阻擋。<strong>先檢查：</strong>閱讀驗證錯誤訊息，並調整其指出的選項設定；CLI 會在進行實機 I/O 之前驗證常見設定。</li>
+<li><strong>症狀：</strong>硬體觸發作業似乎在等待。<strong>先檢查：</strong>實體觸發訊號、斜率 (slope)、延遲 (delay) 與逾時 (timeout) 設定。遺失觸發邊緣 (trigger edges) 訊號會導致作業根據設定的逾時行為繼續等待或重新準備 (re-arm)。</li>
+</ul>
     </main>
 
     <script>

@@ -24,15 +24,25 @@ generated Help bundle in the requested output directory. Generate to a staging
 directory first; do not run it directly into either tracked runtime Help
 directory.
 
-For example:
+For example, on Windows PowerShell:
 
 ```powershell
 uv run python scripts/generate_help.py `
     --output-dir .tmp_tests\generated_help
 ```
 
-After generation, synchronize only the frontend-owned subset into the tracked
-runtime directories. Never hand-edit generated Help HTML.
+On other platforms:
+
+```bash
+uv run python scripts/generate_help.py --output-dir .tmp_tests/generated_help
+```
+
+After generation, synchronize only the files listed under
+[Runtime Ownership](#runtime-ownership) below into the tracked runtime
+directories: `cli.html` and `cli.zh-TW.html` go to the CLI directory,
+`webui.html` and `webui.zh-TW.html` go to the WebUI directory, and
+`supported-models.html`, `supported-models.zh-TW.html`, and `help.css` go to
+both. Never hand-edit generated Help HTML.
 
 ## Runtime Ownership
 
@@ -55,5 +65,8 @@ WebUI runtime Help in `src/meters_tool_webui/static/help/` owns:
 Desktop reuses WebUI Help and has no separate Help content set. Do not
 recreate the removed legacy documentation HTML mirrors.
 
-Validate the generated bundle and tracked runtime synchronization with
-`tests/help/test_generate_help.py`.
+Validate the generated bundle and tracked runtime synchronization by running:
+
+```bash
+uv run python -m pytest tests/help/test_generate_help.py -q
+```

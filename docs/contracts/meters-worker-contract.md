@@ -198,8 +198,10 @@ Use this order for agent-controlled runs:
    `GET /status` and verify the returned `run_id` matches stdout JSONL.
 6. Use `POST /command` for Meters software-triggered measurement requests. Use
    `POST /stop` for graceful stop.
-7. Read stdout JSONL, the default CSV when enabled, `report.json`, and any
-   wrapper summary artifacts. With `--no-csv`, persist stdout JSONL `sample`
+7. Read stdout JSONL and the default CSV when enabled. Read `report.json`
+   and any wrapper summary artifacts only when the run was launched through
+   a wrapper (preflight, live, or release); a directly started worker does
+   not produce them. With `--no-csv`, persist stdout JSONL `sample`
    events as the measurement-data source. Machine decisions should come from
    structured files and JSON events, not human text messages.
 
@@ -235,6 +237,9 @@ Request: `{"schema_version":3,"command":"software_trigger","arguments":{"metadat
 String metadata is preserved; non-string JSON metadata values are compactly
 serialized into sample `trigger_metadata`. A supplied `job_id` is echoed as
 correlation only; it does not deduplicate work or enter measurement metadata.
+As a tolerance, an empty-string `job_id` is accepted and echoed as-is, and
+`arguments` members other than `metadata` are ignored; clients should still
+send a non-empty unique `job_id` and only `metadata` inside `arguments`.
 
 Valid commands return HTTP 202:
 `{"schema_version":3,"run_id":"r1","status":"accepted","command":"software_trigger","job_id":"client-1","kind":"control","worker_job_id":null,"error":null}`.
@@ -270,7 +275,11 @@ Existing Meters-specific `status`, queue, `captured`, `errors`,
 `overflow_detected`, `stop_reason`, `final_drain_complete`, and
 `data_integrity` fields are retained with their existing meanings.
 A fatal acquisition error establishes `worker_state: "failed"` and preserves
-the domain diagnostic under `fatal_error.details.domain_error`.
+the domain diagnostic under `fatal_error.details.domain_error`. Meters HTTP
+status never reports `worker_state: "starting"` — that value can appear only
+in a JSONL warning `status` event emitted before the control plane starts —
+so consumers must not wait for an HTTP `starting` state; the HTTP
+`worker_state` values are the subset `running`, `stopping`, and `failed`.
 
 The runtime declares `features: {}` unless `--streaming` opted in. With
 streaming it declares `common.streaming` contract version 1 and lifecycle
@@ -333,7 +342,10 @@ Wrapper artifacts:
 
 ## Report Contract
 
-Preflight, live, and release wrapper reports use `schema_version: 1`. Their
+Wrapper report `schema_version` values differ by wrapper kind and type:
+preflight reports use integer `1`, release reports use integer `1`, and live
+reports use the string `"1.1"`. Consumers must not validate all three report
+kinds against a single `schema_version` type or value. Their
 `target` is the canonical lower-case wrapper target and equals the Core profile
 `model_id`. Current targets are `keysight-34461a` and `keysight-34460a`.
 
@@ -359,7 +371,16 @@ Preflight `report.json` fields:
 
 Live `report.json` fields:
 
-- `schema_version`
+- `schema_version`: the string `"1.1"`.
+- `kind`: `meters_tool_live_validation`.
+- `artifact_visibility`: `private` for the private report, `shareable` for
+  the shareable report variant.
+- `candidate_evidence_only`
+- `promotes_live_support`
+- `private_raw_artifacts_retained`
+- `redaction_applied`
+- `redaction_version`
+- `artifact_mode`: present in the shareable report variant only.
 - `target`
 - `model_id`: the same canonical stable ID as `target`.
 - `expected_model`: the physical model token passed to CLI model arguments.
@@ -391,7 +412,8 @@ Release `report.json` preserves its existing fields and additively includes
 `model_id` and `expected_model` with the same meanings as the live report. The
 release wrapper normalizes its target before choosing `SIM::34461A` or
 `SIM::34460A`, naming the output directory, and forwarding preflight and live
-PlanOnly commands. Additive identity fields do not change `schema_version: 1`.
+PlanOnly commands. Additive identity fields do not change the release
+report's integer `schema_version: 1`.
 
 For `scripts/live-cli-check.ps1`, `support_policy_mode` is `validation` and
 `pending_live_support_allowed` is `true`. These fields identify the wrapper as

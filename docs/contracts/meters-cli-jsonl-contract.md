@@ -26,7 +26,10 @@ Consumers must ignore unknown fields, following the common envelope contract.
 Worker runtime JSONL and direct Worker HTTP responses use exact integer
 `schema_version: 3`; independent client single-response JSON, dry-run previews,
 capability output, and list-resources remain schema 2. Static Manifest remains
-schema 2. Wrapper `report.json` remains schema 1. Worker v2 responses are
+schema 2. Wrapper `report.json` versions differ by wrapper kind: preflight
+and release reports use integer `schema_version: 1`, while live reports use
+the string `"1.1"`; consumers must not validate all wrapper reports against
+a single `schema_version` type. Worker v2 responses are
 rejected without compatibility fallback.
 
 ## Execution Context
@@ -200,8 +203,8 @@ The capability object contains:
   from Core capability, profile, and validation data.
 - `support`: Core `start-trigger-record` mode and exact live support scopes,
   including `validation_status`, `transport_scope`, `backend_scope`, and each
-  measurement/trigger feature's canonical `feature_kind`, `feature_value`, and
-  validation status.
+  measurement, trigger-mode, and custom-acquisition feature's canonical
+  `feature_kind`, `feature_value`, and validation status.
 
 `measurements[].measurement_name` is the canonical CLI request spelling, such
 as `current-dc`, while `measurements[].measurement_type` is the Core-normalized
@@ -214,9 +217,21 @@ For Product support decisions, consumers must not treat the aggregate live
 `validation_status` as sufficient. Product mode requires an exact matching
 transport/backend scope whose connection status is
 `live_validated_full_suite`, plus `live_validated_full_suite` entries for the
-requested measurement and trigger mode in that same scope. Pending, missing,
+requested measurement and trigger mode in that same scope. When the request
+asks for infinite count or overflow handling (monitor or stop-on-overflow),
+it additionally requires a `live_validated_full_suite` `custom_acquisition`
+entry in that same scope, with feature value
+`<trigger-mode>:<finite|infinite>:<monitor|stop_on_overflow>` (for example
+`immediate-custom:infinite:monitor`); a finite Custom run without overflow
+handling needs no `custom_acquisition` entry. Pending, missing,
 unknown, and model-unsupported scopes remain fail-closed. The CLI serializes
 Core statuses and does not add a separate `product_open` decision field.
+
+The top-level `trigger_modes` list is the selected profile's trigger-mode
+inventory, not a support-scope decision: a mode appearing in `trigger_modes`
+is not by itself Product-open on any particular connection, and the exact
+scope entries above decide Product support. Software timer is an option of
+the `software` trigger mode and has no separate `trigger_modes` value.
 
 The machine payload excludes WebUI presentation fields and Core support-policy
 evidence, notes, and private validation artifact paths. An unsupported model is
@@ -341,7 +356,7 @@ diagnostics, `ok: false`, `reachable: false`, `running: false`,
 `http_status` is included only when an HTTP response was received.
 
 `send-command` and `stop` keep `event: "error"` for request and
-validation failures. In contract `v1.5`, those JSON error objects add
+validation failures. Those JSON error objects include
 `client_command`, `ok: false`, `port`, `request_sent`, `error_phase`,
 `reachable`, `method`, `url`, `endpoint`, `timeout_ms`, optional `elapsed_ms`,
 and optional `http_status`. Validation errors use
@@ -352,7 +367,7 @@ Successful `send-command` and `stop` responses include the same additive
 client diagnostics when knowable: `method`, `url`, `endpoint`, `timeout_ms`,
 and `elapsed_ms`.
 
-In contract `v1.6`, `send-command` parses the worker response envelope and
+`send-command` parses the worker response envelope and
 merges `command`, `job_id`, `reason`, `error`, and `message` into its JSON
 diagnostics when present. Worker HTTP `400` is a validation failure and exits
 `2`. HTTP `409`, `429`, other HTTP/request failures, and invalid or empty
@@ -419,7 +434,7 @@ resource verification closes the session immediately after its `*IDN?` query.
 fields and adds explicit safety fields: `dry_run_performs_visa_io: false`,
 `dry_run_writes_csv: false`, and `dry_run_starts_http_server: false`.
 
-Earlier contract revision `v2.1` additively added `csv_enabled` to this dry-run object.
+This dry-run object includes `csv_enabled`.
 `csv_path` is a Meters-specific, conditionally nullable dry-run plan field,
 not a Common required envelope field. When `csv_enabled` is `true`, `csv_path`
 is the resolved explicit or timestamped default path; when `csv_enabled` is

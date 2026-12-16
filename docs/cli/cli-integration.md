@@ -18,7 +18,18 @@ trigger handling, cleanup order, JSON schema, or public API.
 - Dry-run plan presentation.
 - Process exit-code mapping.
 - Terminal signal handling, Ctrl+C, Ctrl+Break, and local `q` polling.
-- Client workflows such as `list-resources`, `send-command`, and `stop`.
+- Client, diagnostic, offline, and local-guide commands (see the command
+  ownership table below).
+
+Command ownership (all ten subcommands):
+
+| Command | Category | Notes |
+| --- | --- | --- |
+| `start-trigger-record` | Acquisition | The only `StartRequest` workflow; live, dry-run, and simulate. |
+| `send-command`, `stop`, `status`, `wait-ready` | HTTP client | Talk to the running worker's local control endpoint. |
+| `list-resources`, `read-errors` | VISA diagnostic | Discovery/verification and SCPI Error Queue reads. |
+| `capabilities`, `manifest` | Offline query | No instrument or runtime I/O. |
+| `user-guide` | Local guide | Opens the bundled offline guide; no instrument I/O. |
 
 Core owns shared validation, dry-run plan construction, runtime orchestration,
 typed events/results, and cleanup sequencing. See
@@ -39,24 +50,29 @@ The parser must not use supported-model `choices`; unknown values such as
 validation with the supported models listed. This keeps model aliases and
 support policy centralized in Core.
 
-For live starts, omitted `--model` means Core resolves the profile from `*IDN?`.
-Supplying `--model` is only an expected-model guard: a mismatch between the
-selected model and connected IDN fails before `run_start_session(...)`, and the
-selected model must never override the IDN-selected profile. For `--dry-run`
-and `--simulate`, the selected model chooses the planning/simulator profile;
-omitted model is accepted only for deterministic simulator resources such as
-`SIM::34460A` or `SIM::34461A`, and those modes must not perform VISA IDN
-preflight.
+Model handling by mode:
+
+- Live starts: omitted `--model` means Core resolves the profile from
+  `*IDN?`. Supplying `--model` is only an expected-model guard: a mismatch
+  between the selected model and connected IDN fails before
+  `run_start_session(...)`, and the selected model must never override the
+  IDN-selected profile.
+- `--dry-run` and `--simulate`: the selected model chooses the
+  planning/simulator profile. An omitted model is accepted only for
+  deterministic simulator resources such as `SIM::34460A` or `SIM::34461A`,
+  and those modes must not perform VISA IDN preflight.
 
 CLI-only fields such as output format, JSON aliases, terminal behavior, and
 wrapper compatibility details should not be added to `StartRequest` unless they
 are truly shared Core behavior.
 
 `--csv PATH` and `--no-csv` are mutually exclusive CLI inputs. The adapter
-normalizes blank `--csv` text to `None`, maps `--no-csv` to
-`StartRequest.csv_enabled=False`, and never uses an empty string to disable
-CSV. Core deliberately ignores a residual `csv` value when `csv_enabled` is
-false so other adapters can retain a path in their local state.
+rejects blank or whitespace-only `--csv` text as a validation error (exit
+code `2`, including dry-run); it is not normalized to `None`. `--no-csv` maps
+to `StartRequest.csv_enabled=False`, and an empty string is never used to
+disable CSV. Core deliberately ignores a residual `csv` value when
+`csv_enabled` is false so other adapters can retain a path in their local
+state.
 
 `--enable-hw-trigger` was removed from the CLI parser after the compatibility
 period. Users must select simple external hardware triggering with
@@ -85,14 +101,15 @@ explicitly requires `@ivi`: missing System VISA fails rather than silently using
 ## Live Validation Harness Boundary
 
 `scripts/live-cli-check.ps1` is a validation harness, not a normal product
-usage interface. It may pass the hidden
-`--validation-allow-pending-live-support` flag to `start-trigger-record` so
-Core can execute explicitly registered `transport_pending` connection scopes
-and `feature_pending` measurement or trigger-mode entries and record validation
-results.
-The flag is intentionally hidden from normal CLI help and must not be
-documented as a general `--force` option. Missing connection/feature metadata
-is not pending and remains rejected.
+usage interface.
+
+- It may pass the hidden `--validation-allow-pending-live-support` flag to
+  `start-trigger-record` so Core can execute explicitly registered
+  `transport_pending` connection scopes and `feature_pending` measurement or
+  trigger-mode entries and record validation results.
+- The flag is intentionally hidden from normal CLI help and must not be
+  documented as a general `--force` option.
+- Missing connection/feature metadata is not pending and remains rejected.
 
 Use `-VisaLibrary "@py"` or `-Backend "@py"` to validate the optional
 pyvisa-py backend. The wrapper also accepts `-visa-library "@py"` as a
@@ -101,12 +118,14 @@ system VISA and records `visa_library`/`backend` as `system_visa`. If wrapper
 output says `VISA library/backend: system_visa`, that run is not an `@py`
 validation artifact.
 
-Normal CLI starts remain in product support-policy mode. Non-Product-open
-scopes continue to reject when users call `meters-tool start-trigger-record`
-directly. Validation mode does not bypass Core support policy or model/profile
-hard limits; unsupported or missing scopes fail closed, and validation may only
-exercise explicitly registered pending entries under the documented validation
-policy.
+Normal CLI starts remain in product support-policy mode:
+
+- Non-Product-open scopes continue to reject when users call
+  `meters-tool start-trigger-record` directly.
+- Validation mode does not bypass Core support policy or model/profile hard
+  limits; unsupported or missing scopes fail closed.
+- Validation may only exercise explicitly registered pending entries under
+  the documented validation policy.
 
 The exact current Product-open and pending support matrix lives in
 `docs/core/supported-models.md`. Changing a pending entry to
@@ -155,9 +174,11 @@ routing should use Core control-plane APIs or adapter-owned job controllers.
 
 ## Client Commands
 
-`send-command`, `stop`, and `list-resources` are CLI/client workflows.
-They are not Core `StartRequest` workflows and their JSON contracts are
-documented in root `docs/contracts/meters-cli-jsonl-contract.md` and
+Every command except `start-trigger-record` is a CLI-side workflow, not a
+Core `StartRequest` workflow; see the command ownership table under Adapter
+Role for the full list and categories (HTTP client, VISA diagnostic, offline
+query, and local guide). Their JSON contracts are documented in root
+`docs/contracts/meters-cli-jsonl-contract.md` and
 `docs/contracts/meters-worker-contract.md`.
 
 Keep these commands adapter-shaped: validate client inputs, format text/JSON,
