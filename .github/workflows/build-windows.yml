@@ -25,6 +25,7 @@ permissions:
 concurrency:
   group: windows-build-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   build:
