@@ -59,9 +59,9 @@ source restart, generic stream start/stop command, or additional HTTP endpoint.
 It does not change existing process exit meanings or cleanup procedures,
 require async jobs or cancellation, or impose a shared data storage format.
 
-In particular, v3 must not automatically enable streaming for Meters.
-Additional hardware observations already confined to its explicit streaming
-opt-in must not become requirements for every run.
+Worker protocol v3 adoption must not automatically enable streaming.
+Additional hardware observations associated with explicit streaming
+opt-in must not become requirements for non-streaming runs.
 
 ## Lifecycle and state
 
