@@ -102,10 +102,13 @@ def write_stderr_line(text: str) -> bool:
 def _windows_stdout_pipe_broken(fd: int) -> bool:
     """Whether a Windows stdout pipe has lost its reader.
 
-    Windows has no select.poll for pipes and a zero-byte write does
-    not surface the broken pipe, so ask the OS directly: a pipe
-    handle whose PeekNamedPipe fails with ERROR_BROKEN_PIPE has no
-    reader left. Non-pipe stdout (console, file) is never reported.
+    Windows has no select.poll for pipes, PeekNamedPipe only works
+    on the read end, and a zero-byte os.write does not surface the
+    broken pipe. Probe the write handle directly instead: the pipe
+    state from NtQueryInformationFile (the same source gnulib's
+    select emulation uses for pipe writability) plus a null
+    WriteFile, either of which reports a disconnected pipe.
+    Non-pipe stdout (console, file) is never reported.
     """
     if sys.platform != "win32":
         return False
@@ -114,15 +117,61 @@ def _windows_stdout_pipe_broken(fd: int) -> bool:
         import msvcrt
         from ctypes import wintypes
 
-        handle = msvcrt.get_osfhandle(fd)
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(fd))
         kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        kernel32.GetFileType.argtypes = [ctypes.c_void_p]
+        kernel32.GetFileType.restype = wintypes.DWORD
         if kernel32.GetFileType(handle) != 3:  # FILE_TYPE_PIPE
             return False
-        available = wintypes.DWORD(0)
-        ok = kernel32.PeekNamedPipe(
-            handle, None, 0, None, ctypes.byref(available), None
+
+        class _IoStatusBlock(ctypes.Structure):
+            _fields_ = [
+                ("status", ctypes.c_void_p),
+                ("information", ctypes.c_size_t),
+            ]
+
+        class _FilePipeLocalInformation(ctypes.Structure):
+            _fields_ = [
+                ("named_pipe_type", wintypes.ULONG),
+                ("named_pipe_configuration", wintypes.ULONG),
+                ("maximum_instances", wintypes.ULONG),
+                ("current_instances", wintypes.ULONG),
+                ("inbound_quota", wintypes.ULONG),
+                ("read_data_available", wintypes.ULONG),
+                ("outbound_quota", wintypes.ULONG),
+                ("write_quota_available", wintypes.ULONG),
+                ("named_pipe_state", wintypes.ULONG),
+                ("named_pipe_end", wintypes.ULONG),
+            ]
+
+        ntdll = ctypes.windll.ntdll  # type: ignore[attr-defined]
+        iosb = _IoStatusBlock()
+        info = _FilePipeLocalInformation()
+        # FilePipeLocalInformation = 24; states: disconnected=1,
+        # listening=2, connected=3, closing=4.
+        status = ntdll.NtQueryInformationFile(
+            handle,
+            ctypes.byref(iosb),
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+            24,
         )
-        return not ok and kernel32.GetLastError() == 109  # ERROR_BROKEN_PIPE
+        if status >= 0 and info.named_pipe_state in (1, 4):
+            return True
+
+        written = wintypes.DWORD(0)
+        kernel32.WriteFile.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.c_void_p,
+        ]
+        kernel32.WriteFile.restype = wintypes.BOOL
+        if not kernel32.WriteFile(handle, None, 0, ctypes.byref(written), None):
+            # ERROR_BROKEN_PIPE / ERROR_NO_DATA (pipe closing).
+            return kernel32.GetLastError() in (109, 232)
+        return False
     except Exception:
         return False
 
