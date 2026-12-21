@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 try:
     from fastapi import FastAPI, HTTPException, Request
+    from fastapi.exceptions import RequestValidationError
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
     from fastapi.staticfiles import StaticFiles
     from pydantic import ValidationError
@@ -83,6 +84,18 @@ def create_app(
     index_html = _render_index_html(static_dir)
     app = FastAPI(title="Meters Tool WebUI")
     app.state.manager = manager or WebRunManager()
+
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_error_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        # The default handler echoes the offending input; a value
+        # such as 1e400 parses to infinity and would make the 422
+        # response itself fail to serialize as JSON.
+        return JSONResponse(
+            status_code=422,
+            content={"detail": _json_safe(exc.errors())},
+        )
 
     @app.get("/help/", include_in_schema=False)
     def help_index() -> FileResponse:

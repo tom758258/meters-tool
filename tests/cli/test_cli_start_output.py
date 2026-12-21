@@ -704,3 +704,24 @@ class CliEventEmitterBrokenPipeTests(unittest.TestCase):
         emitter.line("first")
         self.assertTrue(emitter.output_failed)
         self.assertIn("No space left", emitter.output_failure_message)
+
+
+class CliMainOutputClassificationTests(unittest.TestCase):
+    def test_non_output_oserror_is_not_misclassified_as_stdout_failure(self):
+        # EINVAL/EPIPE/ENOSPC from a non-output operation (handler,
+        # socket, CSV) must keep its identity; only known stdout
+        # writes are output delivery failures.
+        from unittest.mock import patch
+
+        from meters_tool_cli import cli
+
+        for errno_value in (22, 32, 28):
+            with self.subTest(errno=errno_value):
+                with patch.object(
+                    cli,
+                    "_main",
+                    side_effect=OSError(errno_value, "injected"),
+                ):
+                    with self.assertRaises(OSError) as caught:
+                        cli.main([])
+                self.assertEqual(errno_value, caught.exception.errno)

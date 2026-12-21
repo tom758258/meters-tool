@@ -178,6 +178,19 @@ class WebUiRunPlanValidationTests(unittest.TestCase):
                     )
                     self.assertEqual(422, response.status_code)
         self.assertFalse(csv_path.exists())
+        # The diagnostics endpoint validates through FastAPI; its
+        # 422 detail must also stay JSON-serializable.
+        for body in (
+            '{"resource": "SIM::34461A", "unknown_field": 1e400}',
+            '{"resource": 1e400}',
+        ):
+            with self.subTest(body=body):
+                response = client.post(
+                    "/api/diagnostics/error-queue",
+                    content=body,
+                    headers={"content-type": "application/json"},
+                )
+                self.assertEqual(422, response.status_code)
 
     def test_runs_rejects_model_mode_camel_case_with_dedicated_message(self):
         client, csv_path = make_api_client(self)

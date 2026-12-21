@@ -248,6 +248,7 @@ class SoftwareTriggerAdapter:
         self._guard = threading.Lock()
         self._server: Optional[_SoftwareTriggerHttpServer] = None
         self._thread: Optional[threading.Thread] = None
+        self._serve_error: Optional[BaseException] = None
 
     def start(self) -> Tuple[str, int]:
         self._server = _SoftwareTriggerHttpServer(
@@ -257,8 +258,17 @@ class SoftwareTriggerAdapter:
         self._server.adapter = self
         self._port = int(self._server.server_address[1])
         try:
-            self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+            self._thread = threading.Thread(target=self._serve, daemon=True)
             self._thread.start()
+            # A serving loop that fails immediately is a startup
+            # failure, not a ready control plane. Normal serving
+            # blocks, so this only waits out the grace window.
+            self._thread.join(timeout=0.05)
+            if not self._thread.is_alive():
+                raise RuntimeError(
+                    f"software trigger server stopped during startup: "
+                    f"{self._serve_error}"
+                )
         except Exception:
             # Do not leak the bound socket when the serving thread cannot
             # start; shutdown() would block because serve_forever never ran.
@@ -267,6 +277,13 @@ class SoftwareTriggerAdapter:
             self._server = None
             raise
         return self._host, self._port
+
+    def _serve(self) -> None:
+        try:
+            assert self._server is not None
+            self._server.serve_forever()
+        except BaseException as exc:  # noqa: BLE001 - recorded for startup check
+            self._serve_error = exc
 
     def _handle_command(self, payload: str) -> tuple[int, dict[str, object]]:
         try:

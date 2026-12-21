@@ -251,6 +251,9 @@ def test_render_page_rejects_missing_duplicate_and_unknown_placeholders() -> Non
         " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{HELP_CONTENT2}}",
         " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{help_content}}",
         " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{ HELP_CONTENT }}",
+        " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{HELP-CONTENT}}",
+        " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{HELP.CONTENT}}",
+        " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{}}",
     ]
     for template in templates:
         try:

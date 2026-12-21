@@ -666,3 +666,57 @@ def test_stdout_closed_while_waiting_trigger_stops_and_cleans_up(tmp_path: Path)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", ready_port))
+
+
+def test_shared_stdout_stderr_pipe_closed_mid_run_exits_3(tmp_path: Path):
+    # Stdout and stderr on the same OS pipe: closing the reader must
+    # still stop acquisition, clean up, and exit 3, never 120.
+    csv_path = tmp_path / "samples.csv"
+    read_fd, write_fd = os.pipe()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "meters_tool_cli",
+            "start-trigger-record",
+            "--resource",
+            "SIM::34461A",
+            "--simulate",
+            "--measurement",
+            "voltage-dc",
+            "--sw-trigger-port",
+            "0",
+            "--csv",
+            str(csv_path),
+            "--trigger-mode",
+            "immediate",
+            "--status-format",
+            "jsonl",
+        ],
+        cwd=REPO_ROOT,
+        env=subprocess_env(),
+        stdout=write_fd,
+        stderr=write_fd,
+        text=True,
+    )
+    os.close(write_fd)
+    try:
+        sample_seen = False
+        with os.fdopen(read_fd, "r") as reader:
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                line = reader.readline()
+                if not line:
+                    break
+                if json.loads(line).get("event") == "sample":
+                    sample_seen = True
+                    break
+        assert sample_seen
+        returncode = process.wait(timeout=15)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+    assert returncode == 3
+    assert csv_path.exists()
+    assert csv_path.read_text(encoding="utf-8").strip()

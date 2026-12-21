@@ -47,7 +47,7 @@ REQUIRED_PLACEHOLDERS = (
     "{{HELP_CONTENT}}",
 )
 
-_PLACEHOLDER_RE = re.compile(r"\{\{\s*[A-Za-z0-9_]+\s*\}\}")
+_PLACEHOLDER_RE = re.compile(r"\{\{[^{}]*\}\}")
 
 # Raw HTML in a Help source is rejected (fail closed) except an explicit
 # anchor carrying only id and/or name attributes, in either order and with
@@ -212,18 +212,65 @@ def render_markdown(markdown_text: str, source_name: str = "Help source") -> str
     return rendered
 
 
-_HELP_LINK_REWRITE_RE = re.compile(
-    r'(<a\b[^>]*?\bhref=")../core/(supported-models(?:\.zh-TW)?)\.md'
-)
+class _HelpLinkRewriter(HTMLParser):
+    """Locate anchor href attributes for link rewriting.
+
+    Only actual <a> start tags are considered, so the same text
+    inside code spans or fenced examples (escaped text, not tags)
+    is preserved exactly. Replacements are spliced into the original
+    HTML by offset, leaving every other byte unchanged.
+    """
+
+    def __init__(self, rendered_html: str) -> None:
+        super().__init__(convert_charrefs=False)
+        self._html = rendered_html
+        self._line_starts = [0]
+        for match in re.finditer("\n", rendered_html):
+            self._line_starts.append(match.end())
+        self.replacements: list[tuple[int, int, str]] = []
+
+    def _offset(self) -> int:
+        line, column = self.getpos()
+        return self._line_starts[line - 1] + column
+
+    def _check_anchor(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "a":
+            return
+        for name, value in attrs:
+            if name != "href" or not value:
+                continue
+            for source, target in (
+                ("../core/supported-models.zh-TW.md", "supported-models.zh-TW.html"),
+                ("../core/supported-models.md", "supported-models.html"),
+            ):
+                if value == source or value.startswith(source + "#"):
+                    start = self._offset()
+                    tag_text = self.get_starttag_text() or ""
+                    value_at = tag_text.find(value)
+                    if value_at >= 0:
+                        self.replacements.append(
+                            (
+                                start + value_at,
+                                start + value_at + len(source),
+                                target,
+                            )
+                        )
+                    return
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._check_anchor(tag, attrs)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._check_anchor(tag, attrs)
 
 
 def rewrite_help_links(rendered_html: str) -> str:
-    # Rewrite only actual anchor href attributes; the same text inside
-    # a code span or fenced example is literal document content and
-    # must be preserved exactly.
-    return _HELP_LINK_REWRITE_RE.sub(
-        lambda match: f"{match.group(1)}{match.group(2)}.html", rendered_html
-    )
+    rewriter = _HelpLinkRewriter(rendered_html)
+    rewriter.feed(rendered_html)
+    rewriter.close()
+    for start, end, target in reversed(rewriter.replacements):
+        rendered_html = rendered_html[:start] + target + rendered_html[end:]
+    return rendered_html
 
 
 def render_page(
