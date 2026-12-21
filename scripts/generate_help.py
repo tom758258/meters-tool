@@ -263,11 +263,26 @@ class _HelpLinkRewriter(HTMLParser):
                 suffix_at = min(suffix_at, at)
         path, suffix = value[:suffix_at], value[suffix_at:]
         decoded_path = unquote(path).casefold()
+        # Lexically normalize dot segments and repeated slashes so
+        # every spelling of the same relative destination rewrites
+        # the same way (../core/./x, ./../core/x, ../cli/../core/x,
+        # ../core//x). A ".." that cannot cancel a preceding segment
+        # is kept, so a destination that escapes further than the
+        # bundled documents (../../core/x) never matches.
+        segments: list[str] = []
+        for segment in decoded_path.split("/"):
+            if segment in ("", "."):
+                continue
+            if segment == ".." and segments and segments[-1] != "..":
+                segments.pop()
+                continue
+            segments.append(segment)
+        normalized_path = "/".join(segments)
         for source, target in (
             ("../core/supported-models.zh-tw.md", "supported-models.zh-TW.html"),
             ("../core/supported-models.md", "supported-models.html"),
         ):
-            if decoded_path == source:
+            if normalized_path == source:
                 return target + suffix
         return None
 

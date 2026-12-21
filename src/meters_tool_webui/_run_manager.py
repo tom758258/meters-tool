@@ -795,6 +795,8 @@ class WebRunManager:
             "cleanup_release_to_local",
             "stopping software trigger server",
             "software trigger server stopped",
+            "software trigger server failed:",
+            "cleanup failed:",
         )
         if not message.startswith(cleanup_prefixes):
             return

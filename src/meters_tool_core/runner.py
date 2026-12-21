@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+import sys
 import threading
 import time
 from typing import Any, Callable
@@ -55,6 +56,7 @@ def _run_start_session(
     *,
     support_policy_mode: str = SUPPORT_POLICY_MODE_PRODUCT,
     stream_state: RunBoundStreamState | None = None,
+    cleanup_failures: list[str] | None = None,
 ) -> StartRunResult:
     active_run_id = run_id or (stream_state.run_id if stream_state is not None else new_run_id())
     if stream_state is not None:
@@ -168,6 +170,49 @@ def _run_start_session(
             active_run_id, message, category="execution", code=code, fatal=True,
         ))
 
+    # Final cleanup is a chain of independent steps in a fixed order
+    # (wait worker, release_to_local, close, cleanup_release_to_local,
+    # stop HTTP, uninstall controls). A step that raises must not skip
+    # the remaining steps: the failure is recorded as a cleanup
+    # diagnostic (step name and exception type only, so a VISA error
+    # cannot leak a resource string into the evidence) and overrides
+    # an otherwise successful result, mirroring output or control
+    # plane failure during final cleanup. BaseExceptions are recorded
+    # the same way, the remaining steps still run, and the first one
+    # is re-raised after cleanup unless another exception is already
+    # propagating.
+    if cleanup_failures is None:
+        cleanup_failures = []
+    cleanup_base_exceptions: list[BaseException] = []
+
+    def emit_cleanup_message(message: str) -> None:
+        try:
+            emit_message(message)
+        except Exception as exc:  # noqa: BLE001 - cleanup must finish
+            cleanup_failures.append(
+                f"cleanup message failed: {type(exc).__name__}"
+            )
+        except BaseException as exc:
+            cleanup_failures.append(
+                f"cleanup message interrupted: {type(exc).__name__}"
+            )
+            cleanup_base_exceptions.append(exc)
+
+    def cleanup_step(step: str, action: Callable[[], Any]) -> Any:
+        try:
+            return action()
+        except Exception as exc:  # noqa: BLE001 - cleanup must finish
+            failure = f"{step} failed: {type(exc).__name__}"
+            cleanup_failures.append(failure)
+            emit_cleanup_message(f"cleanup failed: {failure}")
+            return None
+        except BaseException as exc:
+            failure = f"{step} interrupted: {type(exc).__name__}"
+            cleanup_failures.append(failure)
+            cleanup_base_exceptions.append(exc)
+            emit_cleanup_message(f"cleanup failed: {failure}")
+            return None
+
     def engine_result_fields() -> dict[str, object]:
         provider = getattr(engine, "result_fields", None)
         if not callable(provider):
@@ -247,8 +292,20 @@ def _run_start_session(
     worker: threading.Thread | None = None
     connected = False
     control_handle: StartControlPlaneHandle | None = None
-    active_controls.install(stop_controller)
     try:
+        try:
+            active_controls.install(stop_controller)
+        except Exception as exc:
+            # Installing stop controls is a startup stage: report it
+            # like the other startup failures instead of a traceback,
+            # and let the finally block uninstall whatever was
+            # partially installed.
+            runtime_fatal_error = f"failed to install stop controls: {exc}"
+            emit_error(f"error: {runtime_fatal_error}", code="startup_failed")
+            emit_summary()
+            return result(
+                ok=False, reason="startup_error", control=control_handle
+            )
         if note_output_failure():
             # Output already failed before startup; do not connect or
             # start measurement.
@@ -264,7 +321,15 @@ def _run_start_session(
                 control=control_handle,
                 fatal_error=str(exc),
             )
-        active_controls.after_connect(event_sink, active_run_id)
+        try:
+            active_controls.after_connect(event_sink, active_run_id)
+        except Exception as exc:
+            runtime_fatal_error = f"failed to install stop controls: {exc}"
+            emit_error(f"error: {runtime_fatal_error}", code="startup_failed")
+            emit_summary()
+            return result(
+                ok=False, reason="startup_error", control=control_handle
+            )
         if note_output_failure():
             return output_error_result(control_handle)
         try:
@@ -401,11 +466,22 @@ def _run_start_session(
                     drain_stop_messages()
                     break
         finally:
-            emit_message("main cleanup starting")
-            engine.stop()
-            if worker.is_alive():
-                emit_message("waiting for measurement worker to stop")
-                worker.join()
+            emit_cleanup_message("main cleanup starting")
+            cleanup_step("engine stop", engine.stop)
+
+            def wait_for_worker() -> None:
+                if worker.is_alive():
+                    emit_cleanup_message(
+                        "waiting for measurement worker to stop"
+                    )
+                    worker.join()
+
+            cleanup_step("worker join", wait_for_worker)
+        if cleanup_failures and not engine.fatal_error and runtime_fatal_error is None:
+            # Main cleanup failed before the summary; the summary
+            # itself carries the failure instead of reporting success.
+            runtime_fatal_error = "cleanup failed: " + "; ".join(cleanup_failures)
+            emit_error(f"error: {runtime_fatal_error}", code="cleanup_failed")
         if stream_state is not None and stream_state.end():
             emit_status("stream ended")
         if (
@@ -432,44 +508,106 @@ def _run_start_session(
             return result(ok=False, reason=reason, control=control_handle)
         return result(ok=True, reason="completed", control=control_handle)
     finally:
-        emit_message("final cleanup starting")
-        # Ensure worker exits before final release/close.
-        if worker is not None and worker.is_alive():
-            emit_message("waiting worker to fully stop...")
-            worker.join()
-
-        # Release instrument control before closing the session.
-        if connected:
-            rel = instrument.release_to_local()
-            emit_message(f"release_to_local: {rel}")
-            # Retry once on transient session instability.
-            if "SYST:LOC:failed" in rel:
-                deps.sleep(1.0)
-                rel2 = instrument.release_to_local()
-                emit_message(f"release_to_local retry: {rel2}")
-            instrument.close()
-            emit_message(f"cleanup_release_to_local: {instrument.cleanup_release_to_local()}")
-        emit_message("stopping software trigger server")
+        # Every step runs even when an earlier step fails; the order
+        # is unchanged. Synchronous instrument calls cannot be given
+        # a deadline without abandoning a session another thread may
+        # still own, so a step that never returns still blocks here;
+        # the HTTP stop is already bounded by the control plane.
         try:
+            emit_cleanup_message("final cleanup starting")
+
+            # Ensure worker exits before final release/close.
+            def wait_for_worker() -> None:
+                if worker is not None and worker.is_alive():
+                    emit_cleanup_message("waiting worker to fully stop...")
+                    worker.join()
+
+            cleanup_step("worker join", wait_for_worker)
+
+            # Release instrument control before closing the session.
+            if connected:
+                rel = cleanup_step(
+                    "release_to_local", instrument.release_to_local
+                )
+                if rel is not None:
+                    emit_cleanup_message(f"release_to_local: {rel}")
+                    # Retry once on transient session instability.
+                    if isinstance(rel, str) and "SYST:LOC:failed" in rel:
+                        cleanup_step(
+                            "release_to_local retry delay",
+                            lambda: deps.sleep(1.0),
+                        )
+                        rel2 = cleanup_step(
+                            "release_to_local retry",
+                            instrument.release_to_local,
+                        )
+                        if rel2 is not None:
+                            emit_cleanup_message(
+                                f"release_to_local retry: {rel2}"
+                            )
+                cleanup_step("instrument close", instrument.close)
+                cleanup_rel = cleanup_step(
+                    "cleanup_release_to_local",
+                    instrument.cleanup_release_to_local,
+                )
+                if cleanup_rel is not None:
+                    emit_cleanup_message(
+                        f"cleanup_release_to_local: {cleanup_rel}"
+                    )
+            emit_cleanup_message("stopping software trigger server")
             if control_handle is not None:
                 try:
                     control_handle.stop()
                 except Exception as exc:  # noqa: BLE001 - cleanup must finish
-                    control_handle.record_failure(
-                        str(exc) or type(exc).__name__
+                    failure_message = str(exc) or type(exc).__name__
+                    cleanup_step(
+                        "software trigger server failure record",
+                        lambda: control_handle.record_failure(failure_message),
                     )
-            failure = control_handle.failure if control_handle is not None else None
+                except BaseException as exc:
+                    failure_message = type(exc).__name__
+                    cleanup_step(
+                        "software trigger server failure record",
+                        lambda: control_handle.record_failure(failure_message),
+                    )
+                    cleanup_failures.append(
+                        f"software trigger server stop interrupted: "
+                        f"{type(exc).__name__}"
+                    )
+                    cleanup_base_exceptions.append(exc)
+            failure_check_failed = False
+
+            def check_control_failure() -> str | None:
+                nonlocal failure_check_failed
+                try:
+                    return control_handle.failure
+                except BaseException:
+                    failure_check_failed = True
+                    raise
+
+            failure = (
+                cleanup_step(
+                    "software trigger server failure check",
+                    check_control_failure,
+                )
+                if control_handle is not None
+                else None
+            )
             if failure:
                 # The summary may already have been emitted as ok;
                 # this cleanup diagnostic plus the non-success result
                 # and exit code are the evidence, mirroring output
                 # failure during final cleanup. The already-sent
                 # summary is not rewritten.
-                emit_message(f"software trigger server failed: {failure}")
-            else:
-                emit_message("software trigger server stopped")
+                emit_cleanup_message(
+                    f"software trigger server failed: {failure}"
+                )
+            elif not failure_check_failed:
+                emit_cleanup_message("software trigger server stopped")
         finally:
-            active_controls.uninstall()
+            cleanup_step("controls uninstall", active_controls.uninstall)
+        if cleanup_base_exceptions and sys.exc_info()[0] is None:
+            raise cleanup_base_exceptions[0]
 
 
 def run_start_session(
@@ -485,6 +623,7 @@ def run_start_session(
     support_policy_mode: str = SUPPORT_POLICY_MODE_PRODUCT,
     stream_state: RunBoundStreamState | None = None,
 ) -> StartRunResult:
+    cleanup_failures: list[str] = []
     result = _run_start_session(
         request,
         trigger_mode,
@@ -496,14 +635,29 @@ def run_start_session(
         dependencies=dependencies,
         support_policy_mode=support_policy_mode,
         stream_state=stream_state,
+        cleanup_failures=cleanup_failures,
     )
     output_failed = bool(getattr(event_sink, "output_failed", False))
-    control_failure = result.control.failure if result.control is not None else None
-    if result.ok and (output_failed or control_failure):
-        # Output or the control plane failed after the summary was
-        # emitted, during final cleanup. Cleanup has completed; the
-        # run still must not be reported as a success, and the
-        # already-sent summary is not rewritten.
+    try:
+        control_failure = (
+            result.control.failure if result.control is not None else None
+        )
+    except Exception as exc:  # noqa: BLE001 - evidence check must not traceback
+        control_failure = None
+        cleanup_failures.append(
+            f"software trigger server failure check failed: "
+            f"{type(exc).__name__}"
+        )
+    cleanup_failure = (
+        "cleanup failed: " + "; ".join(cleanup_failures)
+        if cleanup_failures
+        else None
+    )
+    if result.ok and (output_failed or control_failure or cleanup_failure):
+        # Output, the control plane, or a cleanup step failed after
+        # the summary was emitted, during final cleanup. Cleanup has
+        # completed; the run still must not be reported as a success,
+        # and the already-sent summary is not rewritten.
         if output_failed:
             message = getattr(event_sink, "output_failure_message", None)
             return replace(
@@ -512,15 +666,28 @@ def run_start_session(
                 reason="output_error",
                 fatal_error=message or "stdout output failed",
             )
+        if control_failure:
+            return replace(
+                result,
+                ok=False,
+                reason="control_plane_error",
+                fatal_error=f"software trigger server failed: {control_failure}",
+            )
         return replace(
             result,
             ok=False,
-            reason="control_plane_error",
-            fatal_error=f"software trigger server failed: {control_failure}",
+            reason="cleanup_error",
+            fatal_error=cleanup_failure,
         )
-    if control_failure and result.fatal_error is None:
+    if result.fatal_error is None and (control_failure or cleanup_failure):
+        # The run already failed for another reason; keep that
+        # evidence and only fill in a missing fatal error.
         return replace(
             result,
-            fatal_error=f"software trigger server failed: {control_failure}",
+            fatal_error=(
+                f"software trigger server failed: {control_failure}"
+                if control_failure
+                else cleanup_failure
+            ),
         )
     return result

@@ -202,10 +202,10 @@ class VisaInstrument:
             self._inst.write("*CLS")
             self._inst.write("*RST")
         except InstrumentError:
-            self.close()
+            self._close_quietly()
             raise
         except Exception as exc:
-            self.close()
+            self._close_quietly()
             raise InstrumentError(f"failed to validate instrument identity: {exc}") from exc
 
     def write(self, command: str) -> None:
@@ -236,12 +236,32 @@ class VisaInstrument:
         return int(self._inst.read_stb())
 
     def close(self) -> None:
+        # Both handles are closed independently: a session close that
+        # raises must not skip closing the resource manager, and the
+        # references are cleared either way. The first failure is
+        # raised after both attempts so callers can record it.
+        first_error: BaseException | None = None
         if self._inst is not None:
-            self._inst.close()
-            self._inst = None
+            inst, self._inst = self._inst, None
+            try:
+                inst.close()
+            except BaseException as exc:
+                first_error = exc
         if self._rm is not None:
-            self._rm.close()
-            self._rm = None
+            rm, self._rm = self._rm, None
+            try:
+                rm.close()
+            except BaseException as exc:
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+
+    def _close_quietly(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def poll_system_error(self) -> str:
         # Best-effort SCPI error query for diagnostics.

@@ -291,6 +291,75 @@ def test_worker_serve_death_after_grace_exits_bounded(tmp_path: Path):
         sock.bind(("127.0.0.1", ready["port"]))
 
 
+def test_worker_instrument_close_failure_exits_bounded(tmp_path: Path):
+    # Regression: instrument close() raising in final cleanup skipped
+    # cleanup_release_to_local, HTTP stop, and controls uninstall,
+    # and exited 1 with a traceback after an ok summary.
+    wrapper = tmp_path / "close_failing_wrapper.py"
+    wrapper.write_text(
+        "from meters_tool_core.simulator import SimulatedVisaInstrument\n"
+        "def failing_close(self):\n"
+        "    raise RuntimeError('injected close failure')\n"
+        "SimulatedVisaInstrument.close = failing_close\n"
+        "from meters_tool_cli.cli import main\n"
+        "raise SystemExit(main())\n",
+        encoding="utf-8",
+    )
+    csv_path = tmp_path / "close-failure.csv"
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-u",
+            str(wrapper),
+            "start-trigger-record",
+            "--resource",
+            "SIM::34461A",
+            "--simulate",
+            "--trigger-mode",
+            "immediate",
+            "--max-samples",
+            "1",
+            "--status-format",
+            "jsonl",
+            "--sw-trigger-port",
+            "0",
+            "--csv",
+            str(csv_path),
+        ],
+        cwd=REPO_ROOT,
+        env=subprocess_env(),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=15)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise AssertionError("worker hung after close failure") from None
+    assert process.returncode == 3, (stdout, stderr)
+    assert "Traceback" not in stderr
+    events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    ready = next(event for event in events if event["event"] == "ready")
+    summary = next(event for event in events if event["event"] == "summary")
+    assert summary["run_id"] == ready["run_id"]
+    messages = [event["message"] for event in events if event["event"] == "message"]
+    assert any(
+        message.startswith("cleanup failed: instrument close failed")
+        for message in messages
+    )
+    # Steps after the failing close still ran.
+    assert any(
+        message.startswith("cleanup_release_to_local:") for message in messages
+    )
+    assert "software trigger server stopped" in messages
+    assert csv_path.exists()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", ready["port"]))
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal semantics")
 @pytest.mark.parametrize("signal_name", ["SIGTERM", "SIGINT"])
 def test_worker_signal_while_waiting_exits_bounded(tmp_path: Path, signal_name: str):

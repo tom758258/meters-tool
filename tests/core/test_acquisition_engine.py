@@ -443,6 +443,70 @@ class AcquisitionEngineTests(unittest.TestCase):
         self.assertIn("cannot open CSV output file: data\\locked.csv", engine.fatal_error)
         self.assertIn("file may be open in Excel", engine.fatal_error)
 
+    def test_csv_close_failure_is_fatal_and_still_reports_stopped(self):
+        messages: list[str] = []
+
+        class CloseFailingStorage(FakeStorage):
+            def close(self) -> None:
+                raise OSError("injected csv close failure")
+
+        engine = make_acquisition_engine(
+            storage=CloseFailingStorage(),  # type: ignore[arg-type]
+            config=AcquisitionConfig(trigger_timeout_ms=50, max_samples=1),
+            status_cb=messages.append,
+        )
+
+        engine.run(trigger_mode="immediate")
+
+        self.assertEqual(1, engine.stats.captured)
+        self.assertFalse(engine.ok)
+        self.assertIn("csv close failed: OSError", engine.fatal_error)
+        self.assertIn("recording stopped", messages)
+        self.assertTrue(
+            any(m.startswith("cleanup failed: csv close") for m in messages)
+        )
+
+    def test_cleanup_steps_run_independently_in_order(self):
+        operations: list[str] = []
+        engine = make_acquisition_engine()
+
+        def failing() -> None:
+            operations.append("finalize")
+            raise RuntimeError("injected finalize failure")
+
+        engine._run_cleanup_steps(
+            [
+                ("custom final drain", failing),
+                ("csv close", lambda: operations.append("csv_close")),
+                (
+                    "recording stopped status",
+                    lambda: operations.append("stopped"),
+                ),
+            ]
+        )
+
+        self.assertEqual(["finalize", "csv_close", "stopped"], operations)
+        self.assertFalse(engine.ok)
+        self.assertIn("custom final drain failed", engine.fatal_error)
+
+        operations.clear()
+        engine._fatal_error = "earlier failure"
+        with self.assertRaises(KeyboardInterrupt):
+            engine._run_cleanup_steps(
+                [
+                    (
+                        "csv close",
+                        lambda: (_ for _ in ()).throw(KeyboardInterrupt()),
+                    ),
+                    (
+                        "recording stopped status",
+                        lambda: operations.append("stopped"),
+                    ),
+                ]
+            )
+        self.assertEqual(["stopped"], operations)
+        self.assertEqual("earlier failure", engine.fatal_error)
+
     def test_custom_mode_uses_profile_buffer_support(self):
         engine = make_acquisition_engine(
             instrument=RecordingInstrument(),  # type: ignore[arg-type]

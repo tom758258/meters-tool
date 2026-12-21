@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import sys
 import threading
 import time
 from typing import Callable, Optional
@@ -197,6 +198,42 @@ class TriggerAcquisitionEngine:
         if self._status_cb:
             self._status_cb(text)
 
+    def _run_cleanup_steps(
+        self, steps: list[tuple[str, Callable[[], object]]]
+    ) -> None:
+        """Run acquisition cleanup steps independently, in order.
+
+        A failing step (final drain/abort, CSV close, the stopped
+        status) must not skip the remaining steps, especially closing
+        the CSV. Failures are recorded as diagnostics and make the
+        run not ok without replacing an earlier fatal error.
+        BaseExceptions still propagate after every step has run,
+        unless another exception is already propagating.
+        """
+        failures: list[str] = []
+        base_exceptions: list[BaseException] = []
+        for step, action in steps:
+            try:
+                action()
+            except Exception as exc:  # noqa: BLE001 - cleanup must finish
+                failures.append(f"{step} failed: {type(exc).__name__}")
+            except BaseException as exc:
+                failures.append(f"{step} interrupted: {type(exc).__name__}")
+                base_exceptions.append(exc)
+        if failures:
+            self._stats.errors += len(failures)
+            if self._fatal_error is None:
+                self._fatal_error = "cleanup failed: " + "; ".join(failures)
+            for failure in failures:
+                try:
+                    self._emit(f"cleanup failed: {failure}")
+                except Exception:  # noqa: BLE001 - diagnostic only
+                    pass
+                except BaseException as exc:
+                    base_exceptions.append(exc)
+        if base_exceptions and sys.exc_info()[0] is None:
+            raise base_exceptions[0]
+
     def _emit_capture_status(self, sample: MeasurementSample) -> None:
         self._emit(f"captured={self._stats.captured} {_format_status_value(sample)}")
 
@@ -362,9 +399,13 @@ class TriggerAcquisitionEngine:
         if timer_active:
             self._emit(f"software timer enabled interval_s={timer_interval_s}")
         if self._overflow_monitoring and not self._begin_overflow_monitoring():
+            steps: list[tuple[str, Callable[[], object]]] = []
             if self._storage is not None:
-                self._storage.close()
-            self._emit("recording stopped")
+                steps.append(("csv close", self._storage.close))
+            steps.append(
+                ("recording stopped status", lambda: self._emit("recording stopped"))
+            )
+            self._run_cleanup_steps(steps)
             return
         try:
             if mode == "immediate-custom":
@@ -453,13 +494,19 @@ class TriggerAcquisitionEngine:
                 if timer_active and self._running and not self._stop_event.is_set():
                     self._wait_timer_interval(timer_interval_s)
         finally:
+            steps: list[tuple[str, Callable[[], object]]] = []
             if custom_mode:
-                self._finalize_custom_capture()
+                steps.append(
+                    ("custom final drain", self._finalize_custom_capture)
+                )
             elif self._stop_event.is_set():
-                self._abort_measurement()
+                steps.append(("measurement abort", self._abort_measurement))
             if self._storage is not None:
-                self._storage.close()
-            self._emit("recording stopped")
+                steps.append(("csv close", self._storage.close))
+            steps.append(
+                ("recording stopped status", lambda: self._emit("recording stopped"))
+            )
+            self._run_cleanup_steps(steps)
 
     def _new_custom_event(
         self,
@@ -1011,14 +1058,23 @@ class TriggerAcquisitionEngine:
                     self._latch_overflow()
             except Exception as exc:
                 self._mark_overflow_monitoring_failed(exc)
-        if self._custom_event is not None and self._overflow_monitoring:
-            self._stats.final_drain_complete = self._drain_remaining_custom(
-                self._custom_event,
-                expected_readings=self._stats.expected_readings,
-                final=True,
-                deadline=deadline,
-            )
-        self._set_data_integrity()
+        try:
+            if self._custom_event is not None and self._overflow_monitoring:
+                self._stats.final_drain_complete = self._drain_remaining_custom(
+                    self._custom_event,
+                    expected_readings=self._stats.expected_readings,
+                    final=True,
+                    deadline=deadline,
+                )
+        except Exception as exc:  # noqa: BLE001 - recorded, cleanup continues
+            self._stats.final_drain_complete = False
+            self._stats.errors += 1
+            if self._fatal_error is None:
+                self._fatal_error = (
+                    f"custom final drain failed: {type(exc).__name__}"
+                )
+        finally:
+            self._set_data_integrity()
 
     def _set_data_integrity(self) -> None:
         if not self._custom_started:

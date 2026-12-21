@@ -33,8 +33,10 @@
   in use, rejection of unknown WebUI run request fields, offline Help
   generation safeguards, and clean acquisition shutdown when the stdout
   pipe closes. A control-plane serving loop that dies after startup now
-  ends the run with a structured failure instead of hanging cleanup, and
-  encoded Help link spellings are rewritten to the bundled pages.
+  ends the run with a structured failure instead of hanging cleanup, a
+  failing final-cleanup step no longer skips the remaining cleanup, and
+  encoded or dot-segment Help link spellings are rewritten to the
+  bundled pages.
 - Fixes WebUI support gating, completed-run status, CSV folder selection,
   launcher port selection, and Traditional Chinese runtime translations;
   improves live rendering and preserves sample selection during locale changes.

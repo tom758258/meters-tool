@@ -133,6 +133,6 @@ class CsvWriter:
 
     def close(self) -> None:
         if self._fh is not None:
-            self._fh.close()
-            self._fh = None
+            fh, self._fh = self._fh, None
             self._writer = None
+            fh.close()

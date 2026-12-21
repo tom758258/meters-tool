@@ -346,6 +346,37 @@ def test_rewrite_help_links_decodes_entity_and_percent_spellings() -> None:
             "[m](../core/supported-models.zh-tw.md)",
             "supported-models.zh-TW.html",
         ),
+        # Dot segments and repeated slashes normalize to the same
+        # destination and rewrite identically.
+        ("[m](../core/./supported-models.md)", "supported-models.html"),
+        ("[m](./../core/supported-models.md)", "supported-models.html"),
+        ("[m](../cli/../core/supported-models.md)", "supported-models.html"),
+        ("[m](../core//supported-models.md)", "supported-models.html"),
+        ("[m](.//../core///./supported-models.md)", "supported-models.html"),
+        (
+            "[m](../webui/../core/./supported-models.zh-TW.md#型號)",
+            "supported-models.zh-TW.html#型號",
+        ),
+        (
+            "[m](../core/./supported-models.MD?x=1#models)",
+            "supported-models.html?x=1#models",
+        ),
+        (
+            '[m](../core/./supported-models.md "Title")',
+            "supported-models.html",
+        ),
+        (
+            "[m][ref]\n\n[ref]: ./../core//supported-models.md \"Title\"",
+            "supported-models.html",
+        ),
+        # Encoded dot segments combine with normalization.
+        ("[m](%2e%2e/core/supported-models.md)", "supported-models.html"),
+        ("[m](../core/%2e/supported-models.md)", "supported-models.html"),
+        ("[m](&#46;&#46;/core/supported-models.md)", "supported-models.html"),
+        (
+            "[m](../core/./supported-models&#46;md)",
+            "supported-models.html",
+        ),
     ]
     for source, expected_href in cases:
         rewritten = generator.rewrite_help_links(
@@ -357,9 +388,44 @@ def test_rewrite_help_links_decodes_entity_and_percent_spellings() -> None:
     for source in (
         "`[m](../core/supported-models&#46;md)`",
         "```\n[m](../core/supported-models&#46;md)\n```",
+        "`[m](../core/./supported-models.md)`",
+        "```\n[m](../core//supported-models.md)\n```",
     ):
         rewritten = generator.rewrite_help_links(
             generator.render_markdown(source, "test.md")
         )
-        assert "supported-models&amp;#46;md" in rewritten
-        assert "supported-models.html" not in rewritten
+        assert "supported-models.html" not in rewritten, source
+
+
+def test_rewrite_help_links_normalization_never_escapes_bundle() -> None:
+    generator = load_generator_module()
+    # Destinations that normalize somewhere other than the two
+    # bundled documents are left exactly as written; normalization
+    # must not pull an escaping path into the bundle.
+    for source in (
+        "[m](../../core/supported-models.md)",
+        "[m](../core/../../core/supported-models.md)",
+        "[m](core/supported-models.md)",
+        "[m](./core/supported-models.md)",
+        "[m](../supported-models.md)",
+        "[m](../core/../supported-models.md)",
+        "[m](supported-models.md)",
+    ):
+        rewritten = generator.rewrite_help_links(
+            generator.render_markdown(source, "test.md")
+        )
+        assert "supported-models.html" not in rewritten, source
+        assert "supported-models.md" in rewritten, source
+    # Dangerous destinations stay rejected with dot segments or
+    # encoding mixed in.
+    for source in (
+        "[x](./%5cexample.com)",
+        "[x](/./absolute/path)",
+        "[x](javascript%3aalert(1))",
+        "[x](%2f%2fexample.com/path)",
+    ):
+        try:
+            generator.render_markdown(source, "test.md")
+        except SystemExit:
+            continue
+        raise AssertionError(f"expected rejection: {source!r}")
