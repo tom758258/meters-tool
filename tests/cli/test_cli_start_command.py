@@ -102,7 +102,8 @@ class CliStartCommandTests(CliCommandHarnessMixin, unittest.TestCase):
             rc = cmd_start(args)
 
         self.assertEqual(3, rc)
-        self.assertIn("error: unsupported instrument identity", stderr.getvalue())
+        self.assertIn("error: connection failed: InstrumentError", stderr.getvalue())
+        self.assertNotIn("unsupported instrument identity", stderr.getvalue())
         self.assertEqual(0, ConnectFailingStartInstrument.release_calls)
         self.assertEqual(0, ConnectFailingStartInstrument.cleanup_calls)
         self.assertEqual(0, ConnectFailingStartInstrument.close_calls)

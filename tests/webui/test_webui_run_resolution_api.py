@@ -448,7 +448,8 @@ class WebUiRunResolutionApiTests(unittest.TestCase):
         )
 
         self.assertEqual(503, response.status_code)
-        self.assertIn("boom", response.json()["detail"])
+        self.assertIn("InstrumentError", response.json()["detail"])
+        self.assertNotIn("boom", response.json()["detail"])
         self.assertEqual(422, follow_up.status_code)
 
     def test_model_idn_mismatch_returns_webui_action_message(self):

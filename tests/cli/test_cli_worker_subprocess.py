@@ -282,7 +282,8 @@ def test_worker_serve_death_after_grace_exits_bounded(tmp_path: Path):
     summary = next(event for event in events if event["event"] == "summary")
     assert error["run_id"] == ready["run_id"] == summary["run_id"]
     assert error["error"]["code"] == "control_plane_failed"
-    assert "injected serve death" in error["message"]
+    assert "RuntimeError" in error["message"]
+    assert "injected serve death" not in error["message"]
     assert summary["ok"] is False
     assert summary["exit_code"] == 3
     assert csv_path.exists()
