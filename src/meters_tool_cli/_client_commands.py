@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -17,6 +16,7 @@ from meters_tool_core.command import (
 from meters_tool_core.validation import validate_client_port
 
 from ._constants import CLI_EVENT_SCHEMA_VERSION, WORKER_SCHEMA_VERSION
+from ._runtime_output import write_stderr_line, write_stdout_line
 
 
 class StatusPayloadError(ValueError):
@@ -67,13 +67,13 @@ def _emit_client_dry_run(
         "url": f"http://127.0.0.1:{port}{path}",
     }
     if output_format == "json":
-        print(json.dumps(payload, sort_keys=True))
+        write_stdout_line(json.dumps(payload, sort_keys=True))
         return
-    print(f"dry-run {command_name}:")
-    print(f"  method: {method}")
-    print(f"  url: {payload['url']}")
-    print(f"  body: {json.dumps(body, sort_keys=True)}")
-    print("  send_request: false")
+    write_stdout_line(f"dry-run {command_name}:")
+    write_stdout_line(f"  method: {method}")
+    write_stdout_line(f"  url: {payload['url']}")
+    write_stdout_line(f"  body: {json.dumps(body, sort_keys=True)}")
+    write_stdout_line("  send_request: false")
 
 
 
@@ -161,7 +161,7 @@ def _print_client_error(
 ) -> int:
     url = _client_url(port, endpoint) if endpoint is not None else None
     if output_format == "json":
-        print(
+        write_stdout_line(
             json.dumps(
                 _client_error_payload(
                     event,
@@ -182,7 +182,7 @@ def _print_client_error(
             )
         )
     else:
-        print(message, file=sys.stderr)
+        write_stderr_line(message)
     return 3
 
 
@@ -426,9 +426,9 @@ def cmd_send_command(
                     payload["message"] = worker_error.get("message", "command request failed")
                 elif isinstance(worker_error, str):
                     payload["error"] = worker_error
-            print(json.dumps(payload, sort_keys=True))
+            write_stdout_line(json.dumps(payload, sort_keys=True))
         else:
-            print(message, file=sys.stderr)
+            write_stderr_line(message)
         return exit_code
 
     try:
@@ -519,9 +519,9 @@ def cmd_send_command(
                     payload["error"] = worker_error.get("code")
                     payload["worker_error"] = worker_error
                     payload["message"] = worker_error.get("message", "command accepted")
-                print(json.dumps(payload, sort_keys=True))
+                write_stdout_line(json.dumps(payload, sort_keys=True))
             else:
-                print(f"command accepted: {response.status}")
+                write_stdout_line(f"command accepted: {response.status}")
     except CommandResponsePayloadError as exc:
         elapsed_ms = int((time.monotonic() - started_at) * 1000)
         return emit_error(
@@ -604,7 +604,7 @@ def cmd_stop(
                 raise CommandResponsePayloadError("stop endpoint returned unexpected HTTP status", response.status)
             elapsed_ms = int((time.monotonic() - started_at) * 1000)
             if output_format == "json":
-                print(
+                write_stdout_line(
                     json.dumps(
                         {
                             "client_command": "stop",
@@ -628,7 +628,7 @@ def cmd_stop(
                     )
                 )
             else:
-                print(f"stop accepted: {response.status}")
+                write_stdout_line(f"stop accepted: {response.status}")
     except (URLError, CommandResponsePayloadError) as exc:
         elapsed_ms = int((time.monotonic() - started_at) * 1000)
         reason = getattr(exc, "reason", None)
@@ -636,7 +636,7 @@ def cmd_stop(
         errno = getattr(reason, "errno", None)
         if winerror == 10061 or errno == 10061:
             if output_format == "json":
-                print(
+                write_stdout_line(
                     json.dumps(
                         {
                             "client_command": "stop",
@@ -659,11 +659,11 @@ def cmd_stop(
                     )
                 )
             else:
-                print("already stopped (endpoint not listening)")
+                write_stdout_line("already stopped (endpoint not listening)")
             return 0
         http_status = _client_http_status(exc)
         if output_format == "json":
-            print(
+            write_stdout_line(
                 json.dumps(
                     _client_error_payload(
                         "error",
@@ -684,7 +684,7 @@ def cmd_stop(
                 )
             )
         else:
-            print(f"stop request failed: {exc}", file=sys.stderr)
+            write_stderr_line(f"stop request failed: {exc}")
         return 3
     return 0
 
@@ -735,9 +735,9 @@ def cmd_status(
         extra={"elapsed_ms": elapsed_ms, "timeout_ms": timeout_ms},
     )
     if output_format == "json":
-        print(json.dumps(payload, sort_keys=True))
+        write_stdout_line(json.dumps(payload, sort_keys=True))
     else:
-        print(_format_status_text("status", payload))
+        write_stdout_line(_format_status_text("status", payload))
     return 0
 
 
@@ -773,9 +773,9 @@ def cmd_wait_ready(port: int, output_format: str = "text", timeout_ms: int = 100
                 },
             )
             if output_format == "json":
-                print(json.dumps(payload, sort_keys=True))
+                write_stdout_line(json.dumps(payload, sort_keys=True))
             else:
-                print(
+                write_stdout_line(
                     "ready: "
                     f"http://127.0.0.1:{port}/status "
                     f"status={payload.get('status')} "
@@ -811,9 +811,9 @@ def cmd_wait_ready(port: int, output_format: str = "text", timeout_ms: int = 100
             elapsed_ms=elapsed_ms,
         )
         payload.update({"attempts": attempts, "elapsed_ms": elapsed_ms, "timeout_ms": timeout_ms})
-        print(json.dumps(payload, sort_keys=True))
+        write_stdout_line(json.dumps(payload, sort_keys=True))
     else:
-        print(message, file=sys.stderr)
+        write_stderr_line(message)
     return 3
 
 
@@ -830,7 +830,7 @@ def _validate_client_port_and_timeout(args: argparse.Namespace) -> int | None:
         }
         method, endpoint = diagnostics.get(args.command, (None, None))
         if args.output_format == "json":
-            print(
+            write_stdout_line(
                 json.dumps(
                     {
                         **_client_error_payload(
@@ -851,6 +851,6 @@ def _validate_client_port_and_timeout(args: argparse.Namespace) -> int | None:
                 )
             )
         else:
-            print(str(exc), file=sys.stderr)
+            write_stderr_line(str(exc))
         return 2
     return None

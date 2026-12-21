@@ -690,3 +690,17 @@ class CliEventEmitterBrokenPipeTests(unittest.TestCase):
         emitter = CliEventEmitter(print_fn=broken_print, output_format="jsonl")
         emitter.line("first")
         self.assertTrue(emitter.output_failed)
+
+    def test_enospc_stdout_marks_output_failure(self):
+        # Stdout redirected to a full device is the same delivery
+        # failure as a closed pipe at the output boundary.
+        from meters_tool_cli._runtime_output import CliEventEmitter
+
+        def full_print(text, file=None):
+            if file is None:
+                raise OSError(28, "No space left on device")
+
+        emitter = CliEventEmitter(print_fn=full_print, output_format="jsonl")
+        emitter.line("first")
+        self.assertTrue(emitter.output_failed)
+        self.assertIn("No space left", emitter.output_failure_message)

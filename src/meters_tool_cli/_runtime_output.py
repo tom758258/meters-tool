@@ -14,12 +14,88 @@ from ._constants import CLI_EVENT_SCHEMA_VERSION, WORKER_SCHEMA_VERSION
 
 
 def is_output_pipe_error(exc: BaseException) -> bool:
-    """Whether a stdout/stderr write failed because the pipe closed.
+    """Whether a stdout/stderr write could not be delivered.
 
-    POSIX raises BrokenPipeError (EPIPE); on Windows a closed pipe
-    surfaces from the C runtime as OSError with EINVAL instead.
+    POSIX raises BrokenPipeError (EPIPE) for a closed pipe; on Windows
+    a closed pipe surfaces from the C runtime as OSError with EINVAL
+    instead. ENOSPC (for example stdout redirected to a full device)
+    is the same delivery failure at the output boundary. This check
+    is only applied to writes to stdout/stderr themselves, never to
+    file writes such as CSV output.
     """
-    return isinstance(exc, OSError) and exc.errno in (errno.EPIPE, errno.EINVAL)
+    return isinstance(exc, OSError) and exc.errno in (
+        errno.EPIPE,
+        errno.EINVAL,
+        errno.ENOSPC,
+    )
+
+
+class StdoutOutputError(OSError):
+    """Stdout delivery failed at a direct-print command boundary."""
+
+
+def redirect_stream_to_devnull(stream) -> None:  # noqa: ANN001
+    # Point the stream's file descriptor at devnull so buffered
+    # remainder flushes harmlessly instead of turning the exit code
+    # into 120 during interpreter shutdown.
+    try:
+        devnull_fd = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull_fd, stream.fileno())
+        finally:
+            os.close(devnull_fd)
+    except (OSError, ValueError):
+        pass
+
+
+def flush_output_stream(stream) -> OSError | None:  # noqa: ANN001
+    """Flush one output stream; on delivery failure redirect it.
+
+    Returns the delivery error, or None when the flush succeeded.
+    Other OSError kinds propagate unchanged.
+    """
+    try:
+        stream.flush()
+    except OSError as exc:
+        if not is_output_pipe_error(exc):
+            raise
+        redirect_stream_to_devnull(stream)
+        return exc
+    return None
+
+
+def write_stdout_line(text: str = "") -> None:
+    """Write one stdout line for commands that print directly.
+
+    Stdout is the contract channel: a delivery failure redirects the
+    descriptor and raises StdoutOutputError so the process boundary
+    can report a runtime failure (exit 3) instead of a traceback or
+    an exit-code-120 shutdown flush.
+    """
+    try:
+        print(text)
+        sys.stdout.flush()
+    except OSError as exc:
+        if not is_output_pipe_error(exc):
+            raise
+        redirect_stream_to_devnull(sys.stdout)
+        raise StdoutOutputError(exc.errno, exc.strerror or str(exc)) from exc
+
+
+def write_stderr_line(text: str) -> bool:
+    """Best-effort stderr diagnostic; never changes the outcome.
+
+    Stderr is the diagnostic channel: if it cannot be delivered the
+    descriptor is redirected to devnull (so the buffered remainder
+    cannot turn the exit code into 120) and the caller keeps its own
+    result, whether that is success or an already-decided error code.
+    """
+    try:
+        print(text, file=sys.stderr, flush=True)
+    except OSError:
+        redirect_stream_to_devnull(sys.stderr)
+        return False
+    return True
 
 
 class CliEventEmitter:
@@ -85,30 +161,26 @@ class CliEventEmitter:
         return False
 
     def _redirect_stdout_to_devnull(self) -> None:
-        # Point the stdout file descriptor at devnull so the interpreter's
-        # final flush cannot turn the exit code into 120. Only for the
-        # real print path; injected print functions own their sink.
+        # Only for the real print path; injected print functions own
+        # their sink.
         if self._print is not print:
             return
-        try:
-            devnull_fd = os.open(os.devnull, os.O_WRONLY)
-            try:
-                os.dup2(devnull_fd, sys.stdout.fileno())
-            finally:
-                os.close(devnull_fd)
-        except (OSError, ValueError):
-            pass
+        redirect_stream_to_devnull(sys.stdout)
 
     def _write_stderr(self, text: str) -> None:
+        if self._print is print:
+            # stderr is the last diagnostic channel; if it is also
+            # closed there is nowhere left to report, and the exit
+            # code still carries the failure. The redirect inside
+            # write_stderr_line keeps the buffered remainder from
+            # turning the exit code into 120 at shutdown.
+            write_stderr_line(text)
+            return
         try:
             self._print(text, file=sys.stderr)
         except OSError as exc:
             if not is_output_pipe_error(exc):
                 raise
-            # stderr is the last diagnostic channel; if it is also closed
-            # there is nowhere left to report, and the exit code still
-            # carries the failure.
-            pass
 
     def _emit_json(self, payload: dict) -> None:
         self._write_stdout(json.dumps(payload, sort_keys=True))

@@ -411,3 +411,194 @@ def test_closed_stdout_before_start_exits_3_without_traceback(args):
             process.wait(timeout=5)
     assert returncode == 3, stderr
     assert "Traceback" not in stderr
+
+
+def _closed_pipe_write_fd() -> int:
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    return write_fd
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["capabilities", "--json"],
+        ["list-resources", "--json", "--visa-library", "/nonexistent/libvisa.so"],
+        [
+            "start-trigger-record",
+            "--resource",
+            "SIM::34461A",
+            "--simulate",
+            "--trigger-mode",
+            "immediate",
+            "--status-format",
+            "jsonl",
+            "--sw-trigger-port",
+            "0",
+            "--no-csv",
+            "--max-samples",
+            "5",
+        ],
+    ],
+)
+def test_both_pipes_closed_before_start_exits_3_not_120(args):
+    # Regression: when stderr is closed together with stdout, the
+    # buffered diagnostic remainder must not turn the exit code
+    # into 120 during interpreter shutdown.
+    stdout_fd = _closed_pipe_write_fd()
+    stderr_fd = _closed_pipe_write_fd()
+    process = subprocess.Popen(
+        [sys.executable, "-m", "meters_tool_cli", *args],
+        cwd=REPO_ROOT,
+        env=subprocess_env(),
+        stdout=stdout_fd,
+        stderr=stderr_fd,
+        text=True,
+    )
+    os.close(stdout_fd)
+    os.close(stderr_fd)
+    try:
+        returncode = process.wait(timeout=15)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+    assert returncode == 3
+
+
+def test_closed_stderr_alone_preserves_success_and_stdout():
+    # Stderr is diagnostic only: losing it must not fail a command
+    # whose stdout contract output was delivered.
+    stderr_fd = _closed_pipe_write_fd()
+    process = subprocess.Popen(
+        [sys.executable, "-m", "meters_tool_cli", "capabilities", "--json"],
+        cwd=REPO_ROOT,
+        env=subprocess_env(),
+        stdout=subprocess.PIPE,
+        stderr=stderr_fd,
+        text=True,
+    )
+    os.close(stderr_fd)
+    try:
+        stdout = process.stdout.read() if process.stdout else ""
+        returncode = process.wait(timeout=15)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+    assert returncode == 0
+    assert json.loads(stdout)["event"] == "capabilities"
+
+
+def test_closed_stderr_alone_preserves_error_code_and_stdout():
+    stderr_fd = _closed_pipe_write_fd()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "meters_tool_cli",
+            "list-resources",
+            "--json",
+            "--visa-library",
+            "/nonexistent/libvisa.so",
+        ],
+        cwd=REPO_ROOT,
+        env=subprocess_env(),
+        stdout=subprocess.PIPE,
+        stderr=stderr_fd,
+        text=True,
+    )
+    os.close(stderr_fd)
+    try:
+        stdout = process.stdout.read() if process.stdout else ""
+        returncode = process.wait(timeout=15)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+    assert returncode == 3
+    assert json.loads(stdout)["event"] == "error"
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="requires /dev/full")
+def test_stdout_to_full_device_exits_3_without_traceback():
+    with Path("/dev/full").open("wb") as full:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "meters_tool_cli", "capabilities", "--json"],
+            cwd=REPO_ROOT,
+            env=subprocess_env(),
+            stdout=full,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            stderr = process.stderr.read() if process.stderr else ""
+            returncode = process.wait(timeout=15)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+    assert returncode == 3, stderr
+    assert "stdout output failed" in stderr
+    assert "Traceback" not in stderr
+
+
+def test_both_pipes_closed_mid_run_stops_and_cleans_up(tmp_path: Path):
+    csv_path = tmp_path / "samples.csv"
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "meters_tool_cli",
+            "start-trigger-record",
+            "--resource",
+            "SIM::34461A",
+            "--simulate",
+            "--measurement",
+            "voltage-dc",
+            "--sw-trigger-port",
+            "0",
+            "--csv",
+            str(csv_path),
+            "--trigger-mode",
+            "immediate",
+            "--status-format",
+            "jsonl",
+        ],
+        cwd=REPO_ROOT,
+        env=subprocess_env(),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert process.stdout is not None
+    assert process.stderr is not None
+    ready_port = None
+    try:
+        deadline = time.monotonic() + 10.0
+        sample_seen = False
+        while time.monotonic() < deadline and not sample_seen:
+            line = process.stdout.readline()
+            if not line:
+                break
+            payload = json.loads(line)
+            if payload.get("event") == "ready":
+                ready_port = payload["port"]
+            elif payload.get("event") == "sample":
+                sample_seen = True
+        assert ready_port is not None
+        assert sample_seen
+        process.stderr.close()
+        process.stdout.close()
+        returncode = process.wait(timeout=15)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+    assert returncode == 3
+    assert csv_path.exists()
+    assert csv_path.read_text(encoding="utf-8").strip()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", ready_port))

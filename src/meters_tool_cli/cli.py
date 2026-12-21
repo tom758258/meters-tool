@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import signal  # noqa: F401  # compatibility patch path
 import sys
 import webbrowser
@@ -70,7 +69,17 @@ try:
         parse_dcv_input_impedance,
         parse_on_off,
     )
-    from ._runtime_output import CliEventEmitter, CliStartRunEventSink, _emit_start_plan, is_output_pipe_error
+    from ._runtime_output import (
+        CliEventEmitter,
+        CliStartRunEventSink,
+        StdoutOutputError,
+        _emit_start_plan,
+        flush_output_stream,
+        is_output_pipe_error,
+        redirect_stream_to_devnull,
+        write_stderr_line,
+        write_stdout_line,
+    )
     from ._start_controls import (
         CliStartRunControls,
         WindowsConsoleStopHandler,
@@ -91,8 +100,13 @@ except ImportError:  # pragma: no cover - PyInstaller script entry point
     from meters_tool_cli._runtime_output import (
         CliEventEmitter,
         CliStartRunEventSink,
+        StdoutOutputError,
         _emit_start_plan,
+        flush_output_stream,
         is_output_pipe_error,
+        redirect_stream_to_devnull,
+        write_stderr_line,
+        write_stdout_line,
     )
     from meters_tool_cli._start_controls import (
         CliStartRunControls,
@@ -126,15 +140,15 @@ def _resolve_user_guide_path(lang: str) -> Path:
 def cmd_user_guide(lang: str = "en") -> int:
     guide_path = _resolve_user_guide_path(lang)
     if not guide_path.is_file():
-        print(f"Bundled CLI user guide not found: {guide_path}", file=sys.stderr)
+        write_stderr_line(f"Bundled CLI user guide not found: {guide_path}")
         return 1
     try:
         opened = webbrowser.open_new_tab(guide_path.as_uri())
     except (OSError, webbrowser.Error) as exc:
-        print(f"Failed to open bundled CLI user guide: {guide_path} ({exc})", file=sys.stderr)
+        write_stderr_line(f"Failed to open bundled CLI user guide: {guide_path} ({exc})")
         return 1
     if not opened:
-        print(f"Failed to open bundled CLI user guide: {guide_path}", file=sys.stderr)
+        write_stderr_line(f"Failed to open bundled CLI user guide: {guide_path}")
         return 1
     return 0
 
@@ -256,7 +270,7 @@ def _support_payload(profile) -> dict[str, object]:  # noqa: ANN001
 def cmd_capabilities(
     model: str | None = None,
     output_format: str = "text",
-    print_fn=print,  # noqa: ANN001
+    print_fn=write_stdout_line,  # noqa: ANN001
 ) -> int:
     requested_model = _optional_text(model)
     try:
@@ -278,7 +292,7 @@ def cmd_capabilities(
                 )
             )
         else:
-            print(str(exc), file=sys.stderr)
+            write_stderr_line(str(exc))
         return 2
 
     capabilities = get_core_capabilities(profile)
@@ -371,7 +385,7 @@ def cmd_capabilities(
     return 0
 
 
-def cmd_manifest(output_format: str = "text", print_fn=print) -> int:  # noqa: ANN001
+def cmd_manifest(output_format: str = "text", print_fn=write_stdout_line) -> int:  # noqa: ANN001
     if output_format not in {"text", "json"}:
         raise ValueError("output_format must be 'text' or 'json'")
 
@@ -413,7 +427,7 @@ def cmd_list_resources(
     visa_library: str | None = None,
     serial_read_termination: str | None = None,
     serial_write_termination: str | None = None,
-    print_fn=print,  # noqa: ANN001
+    print_fn=write_stdout_line,  # noqa: ANN001
     resource_manager_factory=None,  # noqa: ANN001
 ) -> int:
     if output_format not in {"text", "json"}:
@@ -503,7 +517,7 @@ def cmd_list_resources(
                     sort_keys=True,
                 )
             )
-        print(f"error: {message}", file=sys.stderr)
+        write_stderr_line(f"error: {message}")
         return 3
 
     resources = []
@@ -603,35 +617,34 @@ def cmd_read_errors(args: argparse.Namespace) -> int:
         if args.output_format == "json":
             if partial_result is not None:
                 payload["partial_result"] = asdict(partial_result)
-            print(json.dumps({
+            write_stdout_line(json.dumps({
                 **payload, "event": "error", "status": "error",
                 "message": str(exc), "exit_code": exit_code,
             }))
         else:
             if partial_result is not None:
                 for entry in partial_result.errors:
-                    print(f"{entry.code}: {entry.message}")
-                print(
-                    f"{partial_result.reads}/{partial_result.max_reads} reads completed. Queue not confirmed empty.",
-                    file=sys.stderr,
+                    write_stdout_line(f"{entry.code}: {entry.message}")
+                write_stderr_line(
+                    f"{partial_result.reads}/{partial_result.max_reads} reads completed. Queue not confirmed empty."
                 )
-            print(f"error: {exc}", file=sys.stderr)
+            write_stderr_line(f"error: {exc}")
         return exit_code
 
     if args.output_format == "json":
         event = "dry_run" if args.dry_run else "read-errors"
         status = "dry_run" if args.dry_run else "ok"
-        print(json.dumps({**payload, "event": event, "status": status, **asdict(result)}))
+        write_stdout_line(json.dumps({**payload, "event": event, "status": status, **asdict(result)}))
     elif args.dry_run:
-        print(f"Dry-run for {result.model}: *IDN? and up to {result.max_reads} SYST:ERR? queries; no VISA I/O.")
+        write_stdout_line(f"Dry-run for {result.model}: *IDN? and up to {result.max_reads} SYST:ERR? queries; no VISA I/O.")
     else:
         for entry in result.errors:
-            print(f"{entry.code}: {entry.message}")
+            write_stdout_line(f"{entry.code}: {entry.message}")
         outcome = (
             "Queue confirmed empty" if result.queue_cleared
             else "Maximum reads reached; queue not confirmed empty"
         )
-        print(
+        write_stdout_line(
             f"{result.model} ({result.mode}): {len(result.errors)} error(s) in "
             f"{result.reads}/{result.max_reads} reads. {outcome}."
         )
@@ -642,11 +655,10 @@ def _report_output_failure(emitter: CliEventEmitter, fatal_error: str | None = N
     message = emitter.output_failure_message or "stdout output failed"
     if fatal_error and fatal_error not in message:
         message = f"{message}; {fatal_error}"
-    try:
-        print(f"error: {message}", file=sys.stderr)
-    except OSError as exc:
-        if not is_output_pipe_error(exc):
-            raise
+    # Best-effort diagnostic: when stderr is also closed the write
+    # redirects it to devnull instead of leaving a buffered remainder
+    # that would turn the exit code into 120 at shutdown.
+    write_stderr_line(f"error: {message}")
     return 3
 
 
@@ -746,7 +758,19 @@ def cmd_start(args: argparse.Namespace) -> int:
 
 def _main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except OSError as exc:
+        if not is_output_pipe_error(exc):
+            raise
+        # Argparse writes help/version to stdout and usage errors to
+        # stderr. A stderr-only delivery failure keeps the usage
+        # error code; a stdout delivery failure is a runtime failure.
+        stdout_exc = flush_output_stream(sys.stdout)
+        stderr_exc = flush_output_stream(sys.stderr)
+        if stderr_exc is not None and stdout_exc is None:
+            return 2
+        raise StdoutOutputError(exc.errno, exc.strerror or str(exc)) from exc
     if args.command == "capabilities":
         return cmd_capabilities(args.instrument_model, args.output_format)
     if args.command == "manifest":
@@ -799,45 +823,56 @@ def _main(argv: list[str] | None = None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Output boundary for the whole CLI. Stdout is the contract
+    # channel: its delivery failure is a runtime failure (exit 3).
+    # Stderr is diagnostic only: its delivery failure never changes
+    # the command result. Either stream that fails is redirected to
+    # devnull so buffered remainder cannot turn the exit code into
+    # 120 during interpreter shutdown.
     try:
         result = _main(argv)
-        # Flush here so a small buffered output to a closed pipe fails
-        # as a handled runtime error instead of an exit-code-120
-        # interpreter shutdown flush.
-        sys.stdout.flush()
-        return result
+    except StdoutOutputError as exc:
+        flush_output_stream(sys.stderr)
+        return _output_failure_exit(exc)
     except SystemExit:
-        try:
-            sys.stdout.flush()
-        except OSError as exc:
-            if is_output_pipe_error(exc):
-                return _broken_pipe_exit(exc)
-            raise
+        stdout_exc = flush_output_stream(sys.stdout)
+        flush_output_stream(sys.stderr)
+        if stdout_exc is not None:
+            return _output_failure_exit(stdout_exc)
         raise
     except OSError as exc:
         if is_output_pipe_error(exc):
-            return _broken_pipe_exit(exc)
+            stdout_exc = flush_output_stream(sys.stdout)
+            stderr_exc = flush_output_stream(sys.stderr)
+            if stdout_exc is not None:
+                return _output_failure_exit(stdout_exc)
+            if stderr_exc is not None:
+                # Unguarded diagnostic write (argparse-style): keep
+                # the usage-error meaning instead of misreporting a
+                # stdout failure.
+                return 2
+        # Not an output delivery failure (for example a CSV or
+        # socket error with both streams healthy): preserve the
+        # original error instead of misclassifying it.
         raise
+    # Flush here so small buffered output to a closed pipe or full
+    # device fails as a handled runtime error instead of an
+    # exit-code-120 interpreter shutdown flush.
+    stdout_exc = flush_output_stream(sys.stdout)
+    flush_output_stream(sys.stderr)
+    if stdout_exc is not None:
+        return _output_failure_exit(stdout_exc)
+    return result
 
 
-def _broken_pipe_exit(exc: OSError) -> int:
-    # Last-resort guard for commands that print directly: a closed
-    # stdout pipe is a concise runtime failure, never a traceback,
-    # and the descriptor redirect prevents an exit-code-120 flush.
-    try:
-        devnull_fd = os.open(os.devnull, os.O_WRONLY)
-        try:
-            os.dup2(devnull_fd, sys.stdout.fileno())
-        finally:
-            os.close(devnull_fd)
-    except (OSError, ValueError):
-        pass
-    try:
-        print(f"error: stdout output failed: {exc}", file=sys.stderr)
-    except OSError as stderr_exc:
-        if not is_output_pipe_error(stderr_exc):
-            raise
+def _output_failure_exit(exc: OSError) -> int:
+    redirect_stream_to_devnull(sys.stdout)
+    write_stderr_line(f"error: stdout output failed: {exc}")
     return 3
+
+
+# Compatibility alias for the previous last-resort guard name.
+_broken_pipe_exit = _output_failure_exit
 
 
 if __name__ == "__main__":
