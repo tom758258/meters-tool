@@ -69,9 +69,13 @@ class StartResolutionTests(unittest.TestCase):
             with self.subTest(idn=idn):
                 self.assertEqual(expected_model, find_instrument_profile_by_idn(idn).model)
 
-    def test_unsupported_idn_returns_supported_model_error(self):
-        with self.assertRaisesRegex(ValueError, "Unsupported instrument IDN"):
-            find_instrument_profile_by_idn("Other Vendor,1234,ABC,1.0")
+    def test_unsupported_idn_error_omits_the_reported_identity(self):
+        serial = "TEST-SERIAL-FOR-UNSUPPORTED-IDN"
+        for idn in (f"Other Vendor,1234,{serial},1.0", serial):
+            with self.subTest(idn=idn):
+                with self.assertRaisesRegex(ValueError, "Unsupported instrument IDN") as exc:
+                    find_instrument_profile_by_idn(idn)
+                self.assertNotIn(serial, str(exc.exception))
 
     def test_infers_only_deterministic_simulator_resource(self):
         self.assertEqual("34460A", infer_simulator_profile("SIM::34460A").model)
