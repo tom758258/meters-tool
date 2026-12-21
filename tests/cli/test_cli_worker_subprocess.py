@@ -226,6 +226,121 @@ def test_simulator_worker_subprocess_control_plane(tmp_path: Path):
                     process.wait(timeout=5)
 
 
+def test_worker_serve_death_after_grace_exits_bounded(tmp_path: Path):
+    # Regression: the HTTP serving loop dying after the startup grace
+    # window hung cleanup forever (SIGTERM could not end the process).
+    wrapper = tmp_path / "dying_serve_wrapper.py"
+    wrapper.write_text(
+        "import time\n"
+        "from meters_tool_core.trigger import _SoftwareTriggerHttpServer\n"
+        "def dying_serve(self, poll_interval=0.5):\n"
+        "    time.sleep(0.5)\n"
+        "    raise RuntimeError('injected serve death')\n"
+        "_SoftwareTriggerHttpServer.serve_forever = dying_serve\n"
+        "from meters_tool_cli.cli import main\n"
+        "raise SystemExit(main())\n",
+        encoding="utf-8",
+    )
+    csv_path = tmp_path / "serve-death.csv"
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-u",
+            str(wrapper),
+            "start-trigger-record",
+            "--resource",
+            "SIM::34461A",
+            "--simulate",
+            "--trigger-mode",
+            "software",
+            "--max-samples",
+            "1",
+            "--status-format",
+            "jsonl",
+            "--sw-trigger-port",
+            "0",
+            "--csv",
+            str(csv_path),
+        ],
+        cwd=REPO_ROOT,
+        env=subprocess_env(),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=15)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise AssertionError("worker hung after serve death") from None
+    assert process.returncode == 3, (stdout, stderr)
+    assert "Traceback" not in stderr
+    events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    ready = next(event for event in events if event["event"] == "ready")
+    error = next(event for event in events if event["event"] == "error")
+    summary = next(event for event in events if event["event"] == "summary")
+    assert error["run_id"] == ready["run_id"] == summary["run_id"]
+    assert error["error"]["code"] == "control_plane_failed"
+    assert "injected serve death" in error["message"]
+    assert summary["ok"] is False
+    assert summary["exit_code"] == 3
+    assert csv_path.exists()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", ready["port"]))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal semantics")
+@pytest.mark.parametrize("signal_name", ["SIGTERM", "SIGINT"])
+def test_worker_signal_while_waiting_exits_bounded(tmp_path: Path, signal_name: str):
+    import signal as signal_module
+
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-u",
+            "-m",
+            "meters_tool_cli",
+            "start-trigger-record",
+            "--resource",
+            "SIM::34461A",
+            "--simulate",
+            "--trigger-mode",
+            "software",
+            "--max-samples",
+            "1",
+            "--status-format",
+            "jsonl",
+            "--sw-trigger-port",
+            "0",
+            "--csv",
+            str(tmp_path / "signal.csv"),
+        ],
+        cwd=REPO_ROOT,
+        env=subprocess_env(),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    lines = start_stdout_reader(process)
+    try:
+        read_event_until(lines, "ready")
+        process.send_signal(getattr(signal_module, signal_name))
+        returncode = process.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise AssertionError("worker hung after signal") from None
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    stderr = process.stderr.read() if process.stderr is not None else ""
+    assert returncode == 0, stderr
+    assert "Traceback" not in stderr
+
+
 def test_worker_fixed_port_in_use_reports_startup_failure(tmp_path: Path):
     occupier = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     occupier.bind(("127.0.0.1", 0))

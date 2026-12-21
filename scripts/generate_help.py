@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 from pathlib import Path
+from urllib.parse import unquote
 
 import markdown
 from markdown.extensions.toc import TocExtension, slugify_unicode
@@ -168,6 +169,21 @@ def _validate_link_destination(destination: str, source_name: str) -> None:
         if scheme_match.group(1).lower() not in _ALLOWED_LINK_SCHEMES:
             fail(f"Unsupported Help link in {source_name}: {destination}")
         return
+    # Percent-decoding must not smuggle a destination past the checks
+    # above: an encoded scheme, backslash, control character, or
+    # leading slash is rejected on its decoded form as well.
+    decoded = unquote(destination)
+    if decoded != destination:
+        if any(ord(character) < 0x20 or ord(character) == 0x7F for character in decoded):
+            fail(f"Unsupported Help link in {source_name}: {destination}")
+        if "\\" in decoded or decoded.startswith("/"):
+            fail(f"Unsupported Help link in {source_name}: {destination}")
+        decoded_scheme = _SCHEME_RE.match(decoded)
+        if (
+            decoded_scheme is not None
+            and decoded_scheme.group(1).lower() not in _ALLOWED_LINK_SCHEMES
+        ):
+            fail(f"Unsupported Help link in {source_name}: {destination}")
     # A plain relative path stays inside the bundle or repository docs.
 
 
@@ -233,29 +249,99 @@ class _HelpLinkRewriter(HTMLParser):
         line, column = self.getpos()
         return self._line_starts[line - 1] + column
 
+    @staticmethod
+    def _rewritten_href(value: str) -> str | None:
+        # The parser hands us the entity-decoded destination; percent
+        # decoding and case folding then recognize every spelling of
+        # the two bundled documents (&#46;, %2e, .MD, zh-tw, ...).
+        # The query/fragment suffix is preserved, and the result is
+        # normalized to the canonical bundled page name.
+        suffix_at = len(value)
+        for separator in ("?", "#"):
+            at = value.find(separator)
+            if at >= 0:
+                suffix_at = min(suffix_at, at)
+        path, suffix = value[:suffix_at], value[suffix_at:]
+        decoded_path = unquote(path).casefold()
+        for source, target in (
+            ("../core/supported-models.zh-tw.md", "supported-models.zh-TW.html"),
+            ("../core/supported-models.md", "supported-models.html"),
+        ):
+            if decoded_path == source:
+                return target + suffix
+        return None
+
+    @staticmethod
+    def _href_value_span(tag_text: str) -> tuple[int, int, str] | None:
+        """Span and quote style of the first href value in a start tag.
+
+        The raw value may spell the destination with character
+        references, so it cannot be located by searching for the
+        decoded value; scan the attribute list instead. The first
+        href wins, matching browser behavior for duplicate attributes.
+        """
+        position = 1
+        while position < len(tag_text) and not tag_text[position].isspace():
+            if tag_text[position] in "/>":
+                return None
+            position += 1
+        while position < len(tag_text):
+            while position < len(tag_text) and tag_text[position].isspace():
+                position += 1
+            if position >= len(tag_text) or tag_text[position] in "/>":
+                return None
+            name_start = position
+            while position < len(tag_text) and not tag_text[position].isspace() and tag_text[position] not in "=/>":
+                position += 1
+            name = tag_text[name_start:position].lower()
+            while position < len(tag_text) and tag_text[position].isspace():
+                position += 1
+            if position >= len(tag_text) or tag_text[position] != "=":
+                continue
+            position += 1
+            while position < len(tag_text) and tag_text[position].isspace():
+                position += 1
+            if position < len(tag_text) and tag_text[position] in "\"'":
+                quote = tag_text[position]
+                value_start = position + 1
+                value_end = tag_text.find(quote, value_start)
+                if value_end < 0:
+                    return None
+                if name == "href":
+                    return value_start, value_end, quote
+                position = value_end + 1
+            else:
+                value_start = position
+                while position < len(tag_text) and not tag_text[position].isspace() and tag_text[position] != ">":
+                    position += 1
+                if name == "href":
+                    return value_start, position, ""
+        return None
+
     def _check_anchor(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag != "a":
             return
         for name, value in attrs:
-            if name != "href" or not value:
+            if name != "href":
                 continue
-            for source, target in (
-                ("../core/supported-models.zh-TW.md", "supported-models.zh-TW.html"),
-                ("../core/supported-models.md", "supported-models.html"),
-            ):
-                if value == source or value.startswith(source + "#"):
-                    start = self._offset()
-                    tag_text = self.get_starttag_text() or ""
-                    value_at = tag_text.find(value)
-                    if value_at >= 0:
-                        self.replacements.append(
-                            (
-                                start + value_at,
-                                start + value_at + len(source),
-                                target,
-                            )
-                        )
-                    return
+            if not value:
+                return
+            rewritten = self._rewritten_href(value)
+            if rewritten is None:
+                return
+            tag_text = self.get_starttag_text() or ""
+            span = self._href_value_span(tag_text)
+            if span is None:
+                return
+            value_start, value_end, quote = span
+            replacement = escape_html_attribute(rewritten)
+            if not quote and any(character.isspace() for character in replacement):
+                replacement = f'"{replacement}"'
+            start = self._offset()
+            self.replacements.append(
+                (start + value_start, start + value_end, replacement)
+            )
+            return
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self._check_anchor(tag, attrs)

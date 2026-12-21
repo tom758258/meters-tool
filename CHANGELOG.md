@@ -32,7 +32,9 @@
   Worker startup failure reporting when the fixed control port is already
   in use, rejection of unknown WebUI run request fields, offline Help
   generation safeguards, and clean acquisition shutdown when the stdout
-  pipe closes.
+  pipe closes. A control-plane serving loop that dies after startup now
+  ends the run with a structured failure instead of hanging cleanup, and
+  encoded Help link spellings are rewritten to the bundled pages.
 - Fixes WebUI support gating, completed-run status, CSV folder selection,
   launcher port selection, and Traditional Chinese runtime translations;
   improves live rendering and preserves sample selection during locale changes.

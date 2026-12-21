@@ -200,6 +200,11 @@ def test_render_markdown_rejects_raw_html_and_unsafe_links() -> None:
         "[x][ref]\n\n[ref]: data:text/html,hi",
         "![img](https://example.com/x.png)",
         "[x](mailto:user@example.com)",
+        "[x](java%73cript:alert(1))",
+        "[x](%6aavascript:alert(1))",
+        "[x](javascript%3aalert(1))",
+        "[x](%2f%2fexample.com/path)",
+        "[x](%5cexample.com)",
     ]
     for source in rejected:
         try:
@@ -311,3 +316,50 @@ def test_rewrite_help_links_only_rewrites_anchor_href() -> None:
     assert '<a href="supported-models.html#models">' in rewritten
     assert '<code>href="../core/supported-models.md"</code>' in rewritten
     assert "../core/supported-models.zh-TW.md" in rewritten
+
+
+def test_rewrite_help_links_decodes_entity_and_percent_spellings() -> None:
+    generator = load_generator_module()
+    cases = [
+        ("[m](../core/supported-models&#46;md)", "supported-models.html"),
+        ("[m](../core/supported-models&#x2e;md)", "supported-models.html"),
+        ("[m](../core/supported-models&period;md)", "supported-models.html"),
+        ("[m](../core/supported-models%2emd)", "supported-models.html"),
+        ("[m](../core/supported-models%2Emd#models)", "supported-models.html#models"),
+        ("[m](../core/supported-models.MD)", "supported-models.html"),
+        (
+            "[m](../core/supported-models.md?x=1&y=2#models)",
+            "supported-models.html?x=1&amp;y=2#models",
+        ),
+        ('[m](../core/supported-models.md "Title")', "supported-models.html"),
+        (
+            "[m][ref]\n\n[ref]: ../core/supported-models&#46;md \"Title\"",
+            "supported-models.html",
+        ),
+        ("[m](../core/%73upported-models.md)", "supported-models.html"),
+        ("[m](..%2fcore%2fsupported-models.md)", "supported-models.html"),
+        (
+            "[m](../core/supported-models.zh-TW&#46;md)",
+            "supported-models.zh-TW.html",
+        ),
+        (
+            "[m](../core/supported-models.zh-tw.md)",
+            "supported-models.zh-TW.html",
+        ),
+    ]
+    for source, expected_href in cases:
+        rewritten = generator.rewrite_help_links(
+            generator.render_markdown(source, "test.md")
+        )
+        assert f'href="{expected_href}"' in rewritten, source
+        assert "supported-models.md" not in rewritten, source
+    # Code examples keep every spelling exactly as written.
+    for source in (
+        "`[m](../core/supported-models&#46;md)`",
+        "```\n[m](../core/supported-models&#46;md)\n```",
+    ):
+        rewritten = generator.rewrite_help_links(
+            generator.render_markdown(source, "test.md")
+        )
+        assert "supported-models&amp;#46;md" in rewritten
+        assert "supported-models.html" not in rewritten

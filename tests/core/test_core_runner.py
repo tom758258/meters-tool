@@ -699,6 +699,178 @@ class CoreRunnerTests(unittest.TestCase):
         positions = [operations.index(step) for step in cleanup_order]
         self.assertEqual(sorted(positions), positions)
 
+    def test_control_plane_death_during_run_fails_summary(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._dependencies(operations)
+        servers = []
+
+        class DyingServer(RecordingServer):
+            failure_message = None
+
+            def stop(self) -> None:
+                operations.append("server_stop")
+
+        def server_factory(*args, **kwargs):  # noqa: ANN002, ANN003
+            server = DyingServer(operations, *args, **kwargs)
+            servers.append(server)
+            return server
+
+        def engine_factory(**_kwargs):  # noqa: ANN003
+            class DyingEngine(RecordingEngine):
+                def run(self, *, trigger_mode, hardware_trigger_slope):  # noqa: ANN001
+                    servers[0].failure_message = "injected serve death"
+                    super().run(
+                        trigger_mode=trigger_mode,
+                        hardware_trigger_slope=hardware_trigger_slope,
+                    )
+
+            return DyingEngine(operations=operations)
+
+        deps = replace(deps, server_factory=server_factory, engine_factory=engine_factory)
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+        self.assertFalse(result.ok)
+        self.assertIn("injected serve death", result.fatal_error)
+        errors = sink.by_type("error")
+        summaries = sink.by_type("summary")
+        self.assertEqual(1, len(errors))
+        self.assertEqual("control_plane_failed", errors[0].fields["code"])
+        self.assertFalse(summaries[0].fields["ok"])
+        self.assertIn("injected serve death", summaries[0].fatal_error)
+        cleanup_order = [
+            "release_to_local",
+            "close",
+            "cleanup_release_to_local",
+            "server_stop",
+            "controls_uninstall",
+        ]
+        positions = [operations.index(step) for step in cleanup_order]
+        self.assertEqual(sorted(positions), positions)
+
+    def test_control_plane_death_while_waiting_stops_worker(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._dependencies(operations)
+        servers = []
+
+        class DyingServer(RecordingServer):
+            failure_message = None
+
+        def server_factory(*args, **kwargs):  # noqa: ANN002, ANN003
+            server = DyingServer(operations, *args, **kwargs)
+            servers.append(server)
+            return server
+
+        def engine_factory(**_kwargs):  # noqa: ANN003
+            class WaitingEngine(RecordingEngine):
+                def __init__(self) -> None:
+                    super().__init__(operations=operations)
+                    self._stopped = threading.Event()
+
+                def run(self, *, trigger_mode, hardware_trigger_slope):  # noqa: ANN001, ARG002
+                    # No trigger can arrive once the control plane is
+                    # dead; only the runner's failure detection (via
+                    # engine.stop) may end this wait.
+                    self._stopped.wait(timeout=10)
+                    operations.append("waiting_engine_exited")
+
+                def stop(self) -> None:
+                    operations.append("engine_stop")
+                    self._stopped.set()
+
+            return WaitingEngine()
+
+        def die() -> None:
+            servers[0].failure_message = "injected serve death"
+
+        timer = threading.Timer(0.1, die)
+        deps = replace(
+            deps,
+            server_factory=server_factory,
+            engine_factory=engine_factory,
+            thread_factory=threading.Thread,
+            sleep=time.sleep,
+        )
+        timer.start()
+        try:
+            result = run_start_session(
+                make_start_request(csv_enabled=False, trigger_mode="software"),
+                "software",
+                get_default_instrument_profile(),
+                sink,
+                RecordingControls(operations),
+                run_id="run-123",
+                dependencies=deps,
+            )
+        finally:
+            timer.cancel()
+        self.assertFalse(result.ok)
+        self.assertIn("waiting_engine_exited", operations)
+        self.assertFalse(sink.by_type("summary")[0].fields["ok"])
+        self.assertIn("server_stop", operations)
+        self.assertIn("controls_uninstall", operations)
+
+    def test_control_plane_death_after_summary_overrides_success(self):
+        for mode in ("death_on_stop", "stop_raises"):
+            with self.subTest(mode=mode):
+                operations: list[str] = []
+                sink = RecordingEventSink()
+                deps = self._dependencies(operations)
+
+                class LateDyingServer(RecordingServer):
+                    failure_message = None
+
+                    def stop(self) -> None:
+                        operations.append("server_stop")
+                        if mode == "death_on_stop":
+                            self.failure_message = "injected serve death"
+                        else:
+                            raise RuntimeError("injected stop failure")
+
+                deps = replace(
+                    deps,
+                    server_factory=lambda *a, **k: LateDyingServer(
+                        operations, *a, **k
+                    ),
+                )
+                result = run_start_session(
+                    make_start_request(csv_enabled=False),
+                    "immediate",
+                    get_default_instrument_profile(),
+                    sink,
+                    RecordingControls(operations),
+                    run_id="run-123",
+                    dependencies=deps,
+                )
+                # Summary was already emitted as ok and is not
+                # rewritten; the result, cleanup diagnostic, and exit
+                # code carry the failure instead.
+                self.assertTrue(sink.by_type("summary")[0].fields["ok"])
+                self.assertFalse(result.ok)
+                self.assertEqual("control_plane_error", result.reason)
+                self.assertIn("injected", result.fatal_error)
+                messages = [event.message for event in sink.by_type("message")]
+                self.assertTrue(
+                    any("software trigger server failed:" in m for m in messages)
+                )
+                cleanup_order = [
+                    "release_to_local",
+                    "close",
+                    "cleanup_release_to_local",
+                    "server_stop",
+                    "controls_uninstall",
+                ]
+                positions = [operations.index(step) for step in cleanup_order]
+                self.assertEqual(sorted(positions), positions)
+
     def test_run_start_session_fatal_error_returns_error_summary(self):
         operations: list[str] = []
         sink = RecordingEventSink()

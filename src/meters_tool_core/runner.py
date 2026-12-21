@@ -147,6 +147,19 @@ def _run_start_session(
             runtime_fatal_error = message or "stdout output failed"
         return True
 
+    control_error_emitted = False
+
+    def note_control_plane_failure() -> bool:
+        nonlocal runtime_fatal_error
+        if control_handle is None:
+            return False
+        failure = control_handle.failure
+        if not failure:
+            return False
+        if runtime_fatal_error is None and not engine.fatal_error:
+            runtime_fatal_error = f"software trigger server failed: {failure}"
+        return True
+
     def emit_message(message: str) -> None:
         event_sink.emit(StartRunEvent.message_event(active_run_id, message))
 
@@ -294,6 +307,18 @@ def _run_start_session(
             # Ready (or a startup message) could not be delivered; do not
             # start the measurement worker.
             return output_error_result(control_handle)
+        if note_control_plane_failure():
+            # The serving loop died after the startup grace window but
+            # before measurement; do not start a run whose control
+            # plane cannot accept command/stop/status requests.
+            control_error_emitted = True
+            emit_error(
+                f"error: {runtime_fatal_error}", code="control_plane_failed"
+            )
+            emit_summary()
+            return result(
+                ok=False, reason="control_plane_error", control=control_handle
+            )
 
         def run_worker() -> None:
             nonlocal runtime_fatal_error
@@ -330,6 +355,12 @@ def _run_start_session(
                 if note_output_failure():
                     stop_controller.request_output_stop()
                     break
+                if note_control_plane_failure():
+                    # No command/stop/status request can arrive any
+                    # more; a waiting acquisition must stop instead
+                    # of waiting for a trigger that cannot be sent.
+                    stop_controller.request_control_plane_stop()
+                    break
                 if active_controls.poll_stop_requested():
                     stop_controller.request_signal_stop()
                     drain_stop_messages()
@@ -338,9 +369,23 @@ def _run_start_session(
             drain_stop_messages()
             if note_output_failure():
                 stop_controller.request_output_stop()
-            elif not worker.is_alive() and not stop_controller.stop:
+            note_control_plane_failure()
+            if not worker.is_alive() and not stop_controller.stop:
                 if engine.fatal_error or runtime_fatal_error:
-                    emit_error(f"error: {engine.fatal_error or runtime_fatal_error}")
+                    code = (
+                        "control_plane_failed"
+                        if runtime_fatal_error is not None
+                        and runtime_fatal_error.startswith(
+                            "software trigger server failed:"
+                        )
+                        and not engine.fatal_error
+                        else "acquisition_failed"
+                    )
+                    emit_error(
+                        f"error: {engine.fatal_error or runtime_fatal_error}",
+                        code=code,
+                    )
+                    control_error_emitted = True
                 else:
                     emit_message("measurement worker exited before stop was requested")
         except KeyboardInterrupt:
@@ -363,6 +408,16 @@ def _run_start_session(
                 worker.join()
         if stream_state is not None and stream_state.end():
             emit_status("stream ended")
+        if (
+            note_control_plane_failure()
+            and runtime_fatal_error is not None
+            and runtime_fatal_error.startswith("software trigger server failed:")
+            and not control_error_emitted
+        ):
+            control_error_emitted = True
+            emit_error(
+                f"error: {runtime_fatal_error}", code="control_plane_failed"
+            )
         fatal_before_summary = engine.fatal_error or runtime_fatal_error
         emit_summary()
         if note_output_failure() and not fatal_before_summary:
@@ -395,10 +450,26 @@ def _run_start_session(
             instrument.close()
             emit_message(f"cleanup_release_to_local: {instrument.cleanup_release_to_local()}")
         emit_message("stopping software trigger server")
-        if control_handle is not None:
-            control_handle.stop()
-        emit_message("software trigger server stopped")
-        active_controls.uninstall()
+        try:
+            if control_handle is not None:
+                try:
+                    control_handle.stop()
+                except Exception as exc:  # noqa: BLE001 - cleanup must finish
+                    control_handle.record_failure(
+                        str(exc) or type(exc).__name__
+                    )
+            failure = control_handle.failure if control_handle is not None else None
+            if failure:
+                # The summary may already have been emitted as ok;
+                # this cleanup diagnostic plus the non-success result
+                # and exit code are the evidence, mirroring output
+                # failure during final cleanup. The already-sent
+                # summary is not rewritten.
+                emit_message(f"software trigger server failed: {failure}")
+            else:
+                emit_message("software trigger server stopped")
+        finally:
+            active_controls.uninstall()
 
 
 def run_start_session(
@@ -426,15 +497,30 @@ def run_start_session(
         support_policy_mode=support_policy_mode,
         stream_state=stream_state,
     )
-    if result.ok and bool(getattr(event_sink, "output_failed", False)):
-        # Output failed after the summary was emitted, during final
-        # cleanup messages. Cleanup has completed; the run still must
-        # not be reported as a success.
-        message = getattr(event_sink, "output_failure_message", None)
+    output_failed = bool(getattr(event_sink, "output_failed", False))
+    control_failure = result.control.failure if result.control is not None else None
+    if result.ok and (output_failed or control_failure):
+        # Output or the control plane failed after the summary was
+        # emitted, during final cleanup. Cleanup has completed; the
+        # run still must not be reported as a success, and the
+        # already-sent summary is not rewritten.
+        if output_failed:
+            message = getattr(event_sink, "output_failure_message", None)
+            return replace(
+                result,
+                ok=False,
+                reason="output_error",
+                fatal_error=message or "stdout output failed",
+            )
         return replace(
             result,
             ok=False,
-            reason="output_error",
-            fatal_error=message or "stdout output failed",
+            reason="control_plane_error",
+            fatal_error=f"software trigger server failed: {control_failure}",
+        )
+    if control_failure and result.fatal_error is None:
+        return replace(
+            result,
+            fatal_error=f"software trigger server failed: {control_failure}",
         )
     return result
