@@ -70,7 +70,7 @@ try:
         parse_dcv_input_impedance,
         parse_on_off,
     )
-    from ._runtime_output import CliEventEmitter, CliStartRunEventSink, _emit_start_plan
+    from ._runtime_output import CliEventEmitter, CliStartRunEventSink, _emit_start_plan, is_output_pipe_error
     from ._start_controls import (
         CliStartRunControls,
         WindowsConsoleStopHandler,
@@ -92,6 +92,7 @@ except ImportError:  # pragma: no cover - PyInstaller script entry point
         CliEventEmitter,
         CliStartRunEventSink,
         _emit_start_plan,
+        is_output_pipe_error,
     )
     from meters_tool_cli._start_controls import (
         CliStartRunControls,
@@ -643,8 +644,9 @@ def _report_output_failure(emitter: CliEventEmitter, fatal_error: str | None = N
         message = f"{message}; {fatal_error}"
     try:
         print(f"error: {message}", file=sys.stderr)
-    except BrokenPipeError:
-        pass
+    except OSError as exc:
+        if not is_output_pipe_error(exc):
+            raise
     return 3
 
 
@@ -807,14 +809,18 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit:
         try:
             sys.stdout.flush()
-        except BrokenPipeError as exc:
+        except OSError as exc:
+            if is_output_pipe_error(exc):
+                return _broken_pipe_exit(exc)
+            raise
+        raise
+    except OSError as exc:
+        if is_output_pipe_error(exc):
             return _broken_pipe_exit(exc)
         raise
-    except BrokenPipeError as exc:
-        return _broken_pipe_exit(exc)
 
 
-def _broken_pipe_exit(exc: BrokenPipeError) -> int:
+def _broken_pipe_exit(exc: OSError) -> int:
     # Last-resort guard for commands that print directly: a closed
     # stdout pipe is a concise runtime failure, never a traceback,
     # and the descriptor redirect prevents an exit-code-120 flush.
@@ -828,8 +834,9 @@ def _broken_pipe_exit(exc: BrokenPipeError) -> int:
         pass
     try:
         print(f"error: stdout output failed: {exc}", file=sys.stderr)
-    except BrokenPipeError:
-        pass
+    except OSError as stderr_exc:
+        if not is_output_pipe_error(stderr_exc):
+            raise
     return 3
 
 

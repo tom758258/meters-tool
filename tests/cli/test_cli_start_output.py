@@ -677,3 +677,16 @@ class CliEventEmitterBrokenPipeTests(unittest.TestCase):
         emitter.error("diagnostic")
         self.assertTrue(emitter.output_failed)
         self.assertEqual(["diagnostic"], stderr_lines)
+
+    def test_windows_einval_pipe_error_marks_output_failure(self):
+        # On Windows a closed stdout pipe surfaces as OSError EINVAL
+        # instead of BrokenPipeError.
+        from meters_tool_cli._runtime_output import CliEventEmitter
+
+        def broken_print(text, file=None):
+            if file is None:
+                raise OSError(22, "Invalid argument")
+
+        emitter = CliEventEmitter(print_fn=broken_print, output_format="jsonl")
+        emitter.line("first")
+        self.assertTrue(emitter.output_failed)

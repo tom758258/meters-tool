@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sys
@@ -10,6 +11,15 @@ from meters_tool_core import StartPlan, StartRunEvent
 from meters_tool_core.command import common_error
 
 from ._constants import CLI_EVENT_SCHEMA_VERSION, WORKER_SCHEMA_VERSION
+
+
+def is_output_pipe_error(exc: BaseException) -> bool:
+    """Whether a stdout/stderr write failed because the pipe closed.
+
+    POSIX raises BrokenPipeError (EPIPE); on Windows a closed pipe
+    surfaces from the C runtime as OSError with EINVAL instead.
+    """
+    return isinstance(exc, OSError) and exc.errno in (errno.EPIPE, errno.EINVAL)
 
 
 class CliEventEmitter:
@@ -60,7 +70,9 @@ class CliEventEmitter:
                 self._print(text)
                 if self._print is print:
                     sys.stdout.flush()
-            except BrokenPipeError as exc:
+            except OSError as exc:
+                if not is_output_pipe_error(exc):
+                    raise
                 self._output_failed = True
                 detail = str(exc).strip() or "Broken pipe"
                 self._output_failure_message = f"stdout output failed: {detail}"
@@ -90,7 +102,9 @@ class CliEventEmitter:
     def _write_stderr(self, text: str) -> None:
         try:
             self._print(text, file=sys.stderr)
-        except BrokenPipeError:
+        except OSError as exc:
+            if not is_output_pipe_error(exc):
+                raise
             # stderr is the last diagnostic channel; if it is also closed
             # there is nowhere left to report, and the exit code still
             # carries the failure.
