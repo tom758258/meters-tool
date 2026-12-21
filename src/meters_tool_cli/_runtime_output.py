@@ -99,6 +99,34 @@ def write_stderr_line(text: str) -> bool:
     return True
 
 
+def _windows_stdout_pipe_broken(fd: int) -> bool:
+    """Whether a Windows stdout pipe has lost its reader.
+
+    Windows has no select.poll for pipes and a zero-byte write does
+    not surface the broken pipe, so ask the OS directly: a pipe
+    handle whose PeekNamedPipe fails with ERROR_BROKEN_PIPE has no
+    reader left. Non-pipe stdout (console, file) is never reported.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        handle = msvcrt.get_osfhandle(fd)
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        if kernel32.GetFileType(handle) != 3:  # FILE_TYPE_PIPE
+            return False
+        available = wintypes.DWORD(0)
+        ok = kernel32.PeekNamedPipe(
+            handle, None, 0, None, ctypes.byref(available), None
+        )
+        return not ok and kernel32.GetLastError() == 109  # ERROR_BROKEN_PIPE
+    except Exception:
+        return False
+
+
 class CliEventEmitter:
     """Writes CLI stdout events and records a broken stdout pipe.
 
@@ -209,6 +237,9 @@ class CliEventEmitter:
                 ):
                     self._mark_output_failed("[Errno 32] Broken pipe")
                     return
+            if _windows_stdout_pipe_broken(fd):
+                self._mark_output_failed("[Errno 32] Broken pipe")
+                return
             try:
                 os.write(fd, b"")
             except OSError as exc:
