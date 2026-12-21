@@ -61,7 +61,7 @@ SSE_EVENT_NAME = "run-status"
 SSE_KEEPALIVE_INTERVAL_S = 5.0
 
 
-class RunStartRequest(BaseModel):
+class RunStartRequest(BaseModel, extra="forbid"):
     resource: str
     visa_library: Literal["", "@py"] | None = None
     instrument_model: Optional[str] = None
@@ -740,7 +740,9 @@ class WebRunManager:
                 self._publish_status_locked(handle)
         except Exception as exc:  # pragma: no cover - defensive runtime boundary
             with self._lock:
-                handle.fatal_error = f"{type(exc).__name__}: {exc}"
+                # Type only: the message could contain a resource
+                # string or filesystem path.
+                handle.fatal_error = f"run failed: {type(exc).__name__}"
                 handle.latest_status = handle.fatal_error
                 handle.state = "error"
                 self._publish_status_locked(handle)
@@ -795,6 +797,8 @@ class WebRunManager:
             "cleanup_release_to_local",
             "stopping software trigger server",
             "software trigger server stopped",
+            "software trigger server failed:",
+            "cleanup failed:",
         )
         if not message.startswith(cleanup_prefixes):
             return

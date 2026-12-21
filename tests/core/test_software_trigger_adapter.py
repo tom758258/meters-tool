@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib import request
 from urllib.error import HTTPError
 
 import pytest
 
 from meters_tool_core.command import CommandValidationError, parse_command_envelope
-from meters_tool_core.trigger import SoftwareTriggerAdapter, TriggerRouter
+from meters_tool_core.trigger import (
+    SoftwareTriggerAdapter,
+    TriggerRouter,
+    _SoftwareTriggerHttpServer,
+)
 
 
 class SoftwareTriggerAdapterTests(unittest.TestCase):
@@ -155,7 +161,7 @@ class SoftwareTriggerAdapterTests(unittest.TestCase):
 
     def test_status_provider_exception_returns_structured_http_500(self):
         def failing_provider() -> dict[str, object]:
-            raise RuntimeError("status unavailable")
+            raise RuntimeError("status unavailable SECRET_RESOURCE")
 
         router = TriggerRouter()
         server = SoftwareTriggerAdapter(router, port=0, status_provider=failing_provider)
@@ -170,6 +176,7 @@ class SoftwareTriggerAdapterTests(unittest.TestCase):
             self.assertEqual("error", payload["status"])
             self.assertEqual("worker", payload["error"]["category"])
             self.assertEqual("status_failed", payload["error"]["code"])
+            self.assertNotIn("SECRET_RESOURCE", json.dumps(payload))
             self.assertTrue(payload["run_id"])
         finally:
             server.stop()
@@ -441,6 +448,100 @@ class SoftwareTriggerAdapterTests(unittest.TestCase):
             self.assertEqual("stop", event.metadata.get("control"))
         finally:
             server.stop()
+
+    def _stop_bounded(self, server: SoftwareTriggerAdapter, timeout: float = 3.0) -> None:
+        stopper = threading.Thread(target=server.stop, daemon=True)
+        stopper.start()
+        stopper.join(timeout=timeout)
+        self.assertFalse(stopper.is_alive(), "stop() hung")
+
+    def _assert_port_rebindable(self, port: int) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", port))
+
+    def test_stop_after_serve_death_after_grace_is_bounded(self):
+        # Regression: a serving loop that dies after the startup
+        # grace window used to hang stop() forever in shutdown().
+        for mode in ("raise", "return"):
+            with self.subTest(mode=mode):
+                def dying_serve(_server, poll_interval=0.5, _mode=mode):  # noqa: ARG001
+                    time.sleep(0.2)
+                    if _mode == "raise":
+                        raise RuntimeError("injected serve death SECRET_RESOURCE")
+
+                server = SoftwareTriggerAdapter(TriggerRouter(), port=0)
+                with patch.object(
+                    _SoftwareTriggerHttpServer, "serve_forever", dying_serve
+                ):
+                    _, port = server.start()
+                    time.sleep(0.4)
+                    self._stop_bounded(server)
+                    # Repeated and concurrent stops observe the same
+                    # completed stop and never hang.
+                    stoppers = [
+                        threading.Thread(target=server.stop, daemon=True)
+                        for _ in range(3)
+                    ]
+                    for stopper in stoppers:
+                        stopper.start()
+                    for stopper in stoppers:
+                        stopper.join(timeout=3)
+                        self.assertFalse(stopper.is_alive())
+                self.assertIsNotNone(server.failure_message)
+                if mode == "raise":
+                    self.assertEqual("RuntimeError", server.failure_message)
+                self._assert_port_rebindable(port)
+
+    def test_stop_never_started_and_normal_stop_are_idempotent(self):
+        server = SoftwareTriggerAdapter(TriggerRouter(), port=0)
+        server.stop()
+        server.stop()
+        self.assertIsNone(server.failure_message)
+        _, port = server.start()
+        with self.assertRaises(RuntimeError):
+            server.start()
+        self._stop_bounded(server)
+        server.stop()
+        self.assertIsNone(server.failure_message)
+        self._assert_port_rebindable(port)
+
+    def test_stop_is_bounded_when_serve_ignores_shutdown(self):
+        def hanging_serve(_server, poll_interval=0.5):  # noqa: ARG001
+            time.sleep(30)
+
+        server = SoftwareTriggerAdapter(TriggerRouter(), port=0)
+        server._STOP_PHASE_TIMEOUT_S = 0.1
+        with patch.object(
+            _SoftwareTriggerHttpServer, "serve_forever", hanging_serve
+        ):
+            _, port = server.start()
+            started = time.monotonic()
+            self._stop_bounded(server)
+            self.assertLess(time.monotonic() - started, 2.0)
+        self.assertIn("shutdown timed out", server.failure_message)
+        self._assert_port_rebindable(port)
+
+    def test_stop_records_close_failure_without_hanging(self):
+        captured = []
+        original_close = _SoftwareTriggerHttpServer.server_close
+
+        def failing_close(server) -> None:
+            captured.append(server)
+            raise OSError("injected close failure SECRET_RESOURCE")
+
+        server = SoftwareTriggerAdapter(TriggerRouter(), port=0)
+        _, port = server.start()
+        try:
+            with patch.object(
+                _SoftwareTriggerHttpServer, "server_close", failing_close
+            ):
+                self._stop_bounded(server)
+            self.assertEqual("OSError", server.failure_message)
+        finally:
+            for http_server in captured:
+                original_close(http_server)
+        self._assert_port_rebindable(port)
 
 
 _MISSING_SCHEMA_VERSION = object()

@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from typing import Callable, List, Optional
 
-from .models import InstrumentConfig, Transport, resolve_instrument_profile
+from .models import (
+    InstrumentConfig,
+    Transport,
+    find_instrument_profile_by_idn,
+    resolve_instrument_profile,
+)
 
 import time
 
@@ -164,7 +169,9 @@ class VisaInstrument:
         except InstrumentError:
             raise
         except Exception as exc:
-            raise InstrumentError(f"failed to query instrument identity: {exc}") from exc
+            raise InstrumentError(
+                f"failed to query instrument identity: {type(exc).__name__}"
+            ) from exc
         finally:
             if inst is not None:
                 try:
@@ -194,19 +201,28 @@ class VisaInstrument:
             idn = str(self._inst.query("*IDN?")).strip()
             expected_profile = resolve_instrument_profile(self._config.expected_model)
             if not expected_profile.matches_idn(idn):
+                # Model token only: the full IDN contains the
+                # instrument serial number and must not enter
+                # diagnostics.
+                try:
+                    connected_model = find_instrument_profile_by_idn(idn).model
+                except ValueError:
+                    connected_model = "unknown model"
                 raise InstrumentError(
                     "unsupported instrument identity; expected "
                     f"Keysight/Agilent {expected_profile.model}, "
-                    f"got '{idn}'"
+                    f"got '{connected_model}'"
                 )
             self._inst.write("*CLS")
             self._inst.write("*RST")
         except InstrumentError:
-            self.close()
+            self._close_quietly()
             raise
         except Exception as exc:
-            self.close()
-            raise InstrumentError(f"failed to validate instrument identity: {exc}") from exc
+            self._close_quietly()
+            raise InstrumentError(
+                f"failed to validate instrument identity: {type(exc).__name__}"
+            ) from exc
 
     def write(self, command: str) -> None:
         if self._inst is None:
@@ -236,12 +252,32 @@ class VisaInstrument:
         return int(self._inst.read_stb())
 
     def close(self) -> None:
+        # Both handles are closed independently: a session close that
+        # raises must not skip closing the resource manager, and the
+        # references are cleared either way. The first failure is
+        # raised after both attempts so callers can record it.
+        first_error: BaseException | None = None
         if self._inst is not None:
-            self._inst.close()
-            self._inst = None
+            inst, self._inst = self._inst, None
+            try:
+                inst.close()
+            except BaseException as exc:
+                first_error = exc
         if self._rm is not None:
-            self._rm.close()
-            self._rm = None
+            rm, self._rm = self._rm, None
+            try:
+                rm.close()
+            except BaseException as exc:
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+
+    def _close_quietly(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def poll_system_error(self) -> str:
         # Best-effort SCPI error query for diagnostics.

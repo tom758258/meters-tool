@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import logging
 from dataclasses import asdict
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any, Literal
 
 try:
     from fastapi import FastAPI, HTTPException, Request
+    from fastapi.exceptions import RequestValidationError
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
     from fastapi.staticfiles import StaticFiles
     from pydantic import ValidationError
@@ -40,6 +42,28 @@ from meters_tool_webui._web_payloads import parse_software_trigger_payload
 APP_JS_CACHEBUSTER_TOKEN = "__METERS_TOOL_APP_JS_CACHEBUSTER__"
 
 
+def _json_safe(value: Any) -> Any:
+    """Make a validation-error detail JSON-serializable.
+
+    Request values such as 1e400 parse to infinity; echoing them in
+    the 422 detail would make the error response itself fail to
+    serialize and surface as a 500 instead.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, (str, int, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def _validation_error_detail(exc: ValidationError) -> Any:
+    return _json_safe(json.loads(exc.json()))
+
+
 class _NoStoreStaticFiles(StaticFiles):
     async def get_response(self, path: str, scope: dict[str, Any]):
         response = await super().get_response(path, scope)
@@ -60,6 +84,18 @@ def create_app(
     index_html = _render_index_html(static_dir)
     app = FastAPI(title="Meters Tool WebUI")
     app.state.manager = manager or WebRunManager()
+
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_error_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        # The default handler echoes the offending input; a value
+        # such as 1e400 parses to infinity and would make the 422
+        # response itself fail to serialize as JSON.
+        return JSONResponse(
+            status_code=422,
+            content={"detail": _json_safe(exc.errors())},
+        )
 
     @app.get("/help/", include_in_schema=False)
     def help_index() -> FileResponse:
@@ -99,7 +135,7 @@ def create_app(
         except RunAlreadyActive as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            raise HTTPException(status_code=503, detail=type(exc).__name__) from exc
 
     @app.post("/api/runs")
     async def api_start_run(request: Request) -> dict[str, Any]:
@@ -116,11 +152,11 @@ def create_app(
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise HTTPException(status_code=400, detail=f"malformed JSON: {exc}") from exc
         except ValidationError as exc:
-            raise HTTPException(status_code=422, detail=json.loads(exc.json())) from exc
+            raise HTTPException(status_code=422, detail=_validation_error_detail(exc)) from exc
         except WebRunError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            raise HTTPException(status_code=500, detail=type(exc).__name__) from exc
 
     @app.post("/api/plan")
     async def api_plan(request: Request) -> dict[str, Any]:
@@ -133,11 +169,11 @@ def create_app(
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise HTTPException(status_code=400, detail=f"malformed JSON: {exc}") from exc
         except ValidationError as exc:
-            raise HTTPException(status_code=422, detail=json.loads(exc.json())) from exc
+            raise HTTPException(status_code=422, detail=_validation_error_detail(exc)) from exc
         except WebRunError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            raise HTTPException(status_code=500, detail=type(exc).__name__) from exc
 
     @app.post("/api/diagnostics/error-queue", response_model=None)
     def api_error_queue(request: ErrorQueueRequest) -> dict[str, Any] | JSONResponse:

@@ -645,6 +645,43 @@ class VisaInstrumentInstanceTests(unittest.TestCase):
         self.assertTrue(session.closed)
         self.assertTrue(rm.closed)
 
+    def test_close_attempts_both_handles_when_session_close_raises(self):
+        session = FakeVisaSession()
+        instrument, rm, fake_pyvisa = self.make_instrument(session=session)
+        with patch("meters_tool_core.instrument.pyvisa", fake_pyvisa):
+            instrument.connect()
+
+        def failing_close() -> None:
+            session.closed = True
+            raise RuntimeError("injected session close failure")
+
+        session.close = failing_close  # type: ignore[method-assign]
+        with self.assertRaisesRegex(RuntimeError, "session close failure"):
+            instrument.close()
+        self.assertTrue(session.closed)
+        self.assertTrue(rm.closed)
+        self.assertEqual("not_connected", instrument.release_to_local())
+        # A second close is a no-op rather than retrying dead handles.
+        instrument.close()
+
+    def test_connect_failure_is_not_masked_by_close_failure(self):
+        session = FakeVisaSession()
+        session.fail_query = True
+        instrument, rm, fake_pyvisa = self.make_instrument(session=session)
+
+        def failing_close() -> None:
+            session.closed = True
+            raise RuntimeError("injected session close failure")
+
+        session.close = failing_close  # type: ignore[method-assign]
+        with patch("meters_tool_core.instrument.pyvisa", fake_pyvisa):
+            with self.assertRaisesRegex(
+                InstrumentError, "failed to validate instrument identity"
+            ):
+                instrument.connect()
+        self.assertTrue(session.closed)
+        self.assertTrue(rm.closed)
+
     def test_query_ascii_float_wraps_parse_failure(self):
         session = FakeVisaSession()
         session.query_response = "not-a-float"

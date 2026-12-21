@@ -23,6 +23,7 @@ from meters_tool_core.runner import (
 from meters_tool_core.session import NoOpControlPlane, StartRunEvent
 from meters_tool_core.support_policy import SUPPORT_POLICY_MODE_VALIDATION
 from meters_tool_core.simulator import SimulatedVisaInstrument
+from meters_tool_core.streaming import RunBoundStreamState
 
 
 def make_start_request(**overrides) -> StartRequest:  # noqa: ANN003
@@ -46,6 +47,24 @@ class RecordingEventSink:
 
     def by_type(self, event_type: str) -> list[StartRunEvent]:
         return [event for event in self.events if event.event == event_type]
+
+
+class OutputFailingEventSink(RecordingEventSink):
+    """Records events and reports output failure from a chosen event on."""
+
+    def __init__(self, fail_on_event: str | None = None, fail_on_message: str | None = None):
+        super().__init__()
+        self.output_failed = fail_on_event is None and fail_on_message is None
+        self.output_failure_message = "stdout output failed: Broken pipe"
+        self._fail_on_event = fail_on_event
+        self._fail_on_message = fail_on_message
+
+    def emit(self, event: StartRunEvent) -> None:
+        super().emit(event)
+        if event.event == self._fail_on_event:
+            self.output_failed = True
+        if self._fail_on_message is not None and event.message == self._fail_on_message:
+            self.output_failed = True
 
 
 class RecordingControls:
@@ -203,6 +222,14 @@ class StopControllerTests(unittest.TestCase):
         self.assertEqual(["stop", "stop"], calls)
         self.assertEqual(2, len(controller.pop_messages()))
 
+    def test_output_stop_stops_engine_without_interrupt_message(self):
+        calls = []
+        controller = StopController(lambda: calls.append("stop"))
+        controller.request_output_stop()
+        self.assertTrue(controller.stop)
+        self.assertEqual(["stop"], calls)
+        self.assertEqual([], controller.pop_messages())
+
     def test_http_stop_does_not_count_as_keyboard_interrupt(self):
         calls = []
         controller = StopController(lambda: calls.append("stop"))
@@ -319,7 +346,9 @@ class CoreRunnerTests(unittest.TestCase):
         self.assertFalse(result.ok)
         summary = sink.by_type("summary")[0]
         self.assertFalse(summary.fields["ok"])
-        self.assertEqual("configure failed", summary.fatal_error)
+        self.assertEqual(
+            "measurement worker failed: RuntimeError", summary.fatal_error
+        )
 
     def _dependencies(
         self,
@@ -461,13 +490,885 @@ class CoreRunnerTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual("connect_error", result.reason)
         self.assertEqual(
-            ["error: unsupported instrument identity"],
+            ["error: connection failed: InstrumentError"],
             [event.message for event in sink.by_type("error")],
         )
         self.assertNotIn("release_to_local", operations)
         self.assertNotIn("close", operations)
         self.assertNotIn("cleanup_release_to_local", operations)
         self.assertNotIn("server_stop", operations)
+
+    def test_control_port_in_use_reports_startup_failure_and_cleans_up(self):
+        for streaming in (False, True):
+            with self.subTest(streaming=streaming):
+                operations: list[str] = []
+                sink = RecordingEventSink()
+                deps = self._dependencies(operations)
+
+                class OccupiedServer:
+                    def start(self):
+                        raise OSError(98, "Address already in use")
+
+                    def stop(self):  # pragma: no cover - never started
+                        operations.append("server_stop")
+
+                deps = replace(deps, server_factory=lambda *a, **k: OccupiedServer())
+                stream_state = RunBoundStreamState("run-123") if streaming else None
+                result = run_start_session(
+                    make_start_request(sw_trigger_port=8765, csv_enabled=False),
+                    "immediate",
+                    get_default_instrument_profile(),
+                    sink,
+                    RecordingControls(operations),
+                    run_id="run-123",
+                    dependencies=deps,
+                    **({"stream_state": stream_state} if stream_state else {}),
+                )
+
+                self.assertFalse(result.ok)
+                self.assertEqual("startup_error", result.reason)
+                self.assertIn("8765", result.fatal_error)
+                self.assertEqual([], sink.by_type("ready"))
+                self.assertEqual([], sink.by_type("sample"))
+                statuses = [event.message for event in sink.by_type("status")]
+                self.assertNotIn("stream active", statuses)
+                self.assertNotIn("stream ended", statuses)
+                errors = sink.by_type("error")
+                summaries = sink.by_type("summary")
+                self.assertEqual(1, len(errors))
+                self.assertEqual(1, len(summaries))
+                self.assertEqual("run-123", errors[0].run_id)
+                self.assertEqual(errors[0].run_id, summaries[0].run_id)
+                self.assertEqual("startup_failed", errors[0].fields["code"])
+                self.assertFalse(summaries[0].fields["ok"])
+                self.assertIn("OSError", summaries[0].fatal_error)
+                self.assertNotIn("Address already in use", summaries[0].fatal_error)
+                self.assertNotIn("engine_run:immediate:neg", operations)
+                cleanup_order = [
+                    "release_to_local",
+                    "close",
+                    "cleanup_release_to_local",
+                    "controls_uninstall",
+                ]
+                positions = [operations.index(step) for step in cleanup_order]
+                self.assertEqual(sorted(positions), positions)
+                self.assertNotIn("server_stop", operations)
+
+    def test_control_thread_start_failure_reports_startup_failure(self):
+        # Bind succeeds but the serving thread cannot start: same
+        # structured startup failure as an occupied port, with cleanup.
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._dependencies(operations)
+
+        class ThreadStartFailingServer:
+            def start(self):
+                raise RuntimeError("can't start new thread")
+
+            def stop(self):  # pragma: no cover - never started
+                operations.append("server_stop")
+
+        deps = replace(
+            deps, server_factory=lambda *a, **k: ThreadStartFailingServer()
+        )
+        result = run_start_session(
+            make_start_request(sw_trigger_port=8765, csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("startup_error", result.reason)
+        self.assertEqual([], sink.by_type("ready"))
+        errors = sink.by_type("error")
+        summaries = sink.by_type("summary")
+        self.assertEqual(1, len(errors))
+        self.assertEqual(1, len(summaries))
+        self.assertEqual(errors[0].run_id, summaries[0].run_id)
+        self.assertEqual("startup_failed", errors[0].fields["code"])
+        self.assertFalse(summaries[0].fields["ok"])
+        cleanup_order = [
+            "release_to_local",
+            "close",
+            "cleanup_release_to_local",
+            "controls_uninstall",
+        ]
+        positions = [operations.index(step) for step in cleanup_order]
+        self.assertEqual(sorted(positions), positions)
+
+    def test_worker_thread_start_failure_reports_startup_failure(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._dependencies(operations)
+
+        def failing_thread_factory(*args, **kwargs):
+            raise RuntimeError("can't start new thread")
+
+        deps = replace(deps, thread_factory=failing_thread_factory)
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("startup_error", result.reason)
+        errors = sink.by_type("error")
+        summaries = sink.by_type("summary")
+        self.assertEqual(1, len(errors))
+        self.assertEqual(1, len(summaries))
+        self.assertEqual(errors[0].run_id, summaries[0].run_id)
+        self.assertEqual("startup_failed", errors[0].fields["code"])
+        self.assertFalse(summaries[0].fields["ok"])
+        self.assertIn("release_to_local", operations)
+        self.assertIn("server_stop", operations)
+
+    def test_output_failure_before_startup_skips_connect_and_measurement(self):
+        operations: list[str] = []
+        sink = OutputFailingEventSink()
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=self._dependencies(operations),
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("output_error", result.reason)
+        self.assertNotIn("connect", operations)
+        self.assertNotIn("engine_run:immediate:neg", operations)
+        self.assertEqual(1, len(sink.by_type("error")))
+        self.assertFalse(sink.by_type("summary")[0].fields["ok"])
+        self.assertIn("controls_uninstall", operations)
+
+    def test_output_failure_on_ready_skips_measurement_but_cleans_up(self):
+        operations: list[str] = []
+        sink = OutputFailingEventSink(fail_on_event="ready")
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=self._dependencies(operations),
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("output_error", result.reason)
+        self.assertNotIn("engine_run:immediate:neg", operations)
+        cleanup_order = [
+            "release_to_local",
+            "close",
+            "cleanup_release_to_local",
+            "server_stop",
+            "controls_uninstall",
+        ]
+        positions = [operations.index(step) for step in cleanup_order]
+        self.assertEqual(sorted(positions), positions)
+
+    def test_output_failure_during_final_cleanup_overrides_success(self):
+        operations: list[str] = []
+        sink = OutputFailingEventSink(fail_on_message="final cleanup starting")
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=self._dependencies(operations),
+        )
+        # The summary was already emitted as ok before output failed;
+        # the result must still not be a success, and cleanup completes
+        # in the original order.
+        self.assertTrue(sink.by_type("summary")[0].fields["ok"])
+        self.assertFalse(result.ok)
+        self.assertEqual("output_error", result.reason)
+        cleanup_order = [
+            "release_to_local",
+            "close",
+            "cleanup_release_to_local",
+            "server_stop",
+            "controls_uninstall",
+        ]
+        positions = [operations.index(step) for step in cleanup_order]
+        self.assertEqual(sorted(positions), positions)
+
+    def test_control_plane_death_during_run_fails_summary(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._dependencies(operations)
+        servers = []
+
+        class DyingServer(RecordingServer):
+            failure_message = None
+
+            def stop(self) -> None:
+                operations.append("server_stop")
+
+        def server_factory(*args, **kwargs):  # noqa: ANN002, ANN003
+            server = DyingServer(operations, *args, **kwargs)
+            servers.append(server)
+            return server
+
+        def engine_factory(**_kwargs):  # noqa: ANN003
+            class DyingEngine(RecordingEngine):
+                def run(self, *, trigger_mode, hardware_trigger_slope):  # noqa: ANN001
+                    servers[0].failure_message = "injected serve death"
+                    super().run(
+                        trigger_mode=trigger_mode,
+                        hardware_trigger_slope=hardware_trigger_slope,
+                    )
+
+            return DyingEngine(operations=operations)
+
+        deps = replace(deps, server_factory=server_factory, engine_factory=engine_factory)
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+        self.assertFalse(result.ok)
+        self.assertIn("injected serve death", result.fatal_error)
+        errors = sink.by_type("error")
+        summaries = sink.by_type("summary")
+        self.assertEqual(1, len(errors))
+        self.assertEqual("control_plane_failed", errors[0].fields["code"])
+        self.assertFalse(summaries[0].fields["ok"])
+        self.assertIn("injected serve death", summaries[0].fatal_error)
+        cleanup_order = [
+            "release_to_local",
+            "close",
+            "cleanup_release_to_local",
+            "server_stop",
+            "controls_uninstall",
+        ]
+        positions = [operations.index(step) for step in cleanup_order]
+        self.assertEqual(sorted(positions), positions)
+
+    def test_control_plane_death_while_waiting_stops_worker(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._dependencies(operations)
+        servers = []
+
+        class DyingServer(RecordingServer):
+            failure_message = None
+
+        def server_factory(*args, **kwargs):  # noqa: ANN002, ANN003
+            server = DyingServer(operations, *args, **kwargs)
+            servers.append(server)
+            return server
+
+        def engine_factory(**_kwargs):  # noqa: ANN003
+            class WaitingEngine(RecordingEngine):
+                def __init__(self) -> None:
+                    super().__init__(operations=operations)
+                    self._stopped = threading.Event()
+
+                def run(self, *, trigger_mode, hardware_trigger_slope):  # noqa: ANN001, ARG002
+                    # No trigger can arrive once the control plane is
+                    # dead; only the runner's failure detection (via
+                    # engine.stop) may end this wait.
+                    self._stopped.wait(timeout=10)
+                    operations.append("waiting_engine_exited")
+
+                def stop(self) -> None:
+                    operations.append("engine_stop")
+                    self._stopped.set()
+
+            return WaitingEngine()
+
+        def die() -> None:
+            servers[0].failure_message = "injected serve death"
+
+        timer = threading.Timer(0.1, die)
+        deps = replace(
+            deps,
+            server_factory=server_factory,
+            engine_factory=engine_factory,
+            thread_factory=threading.Thread,
+            sleep=time.sleep,
+        )
+        timer.start()
+        try:
+            result = run_start_session(
+                make_start_request(csv_enabled=False, trigger_mode="software"),
+                "software",
+                get_default_instrument_profile(),
+                sink,
+                RecordingControls(operations),
+                run_id="run-123",
+                dependencies=deps,
+            )
+        finally:
+            timer.cancel()
+        self.assertFalse(result.ok)
+        self.assertIn("waiting_engine_exited", operations)
+        self.assertFalse(sink.by_type("summary")[0].fields["ok"])
+        self.assertIn("server_stop", operations)
+        self.assertIn("controls_uninstall", operations)
+
+    def test_control_plane_death_after_summary_overrides_success(self):
+        for mode in ("death_on_stop", "stop_raises"):
+            with self.subTest(mode=mode):
+                operations: list[str] = []
+                sink = RecordingEventSink()
+                deps = self._dependencies(operations)
+
+                class LateDyingServer(RecordingServer):
+                    failure_message = None
+
+                    def stop(self) -> None:
+                        operations.append("server_stop")
+                        if mode == "death_on_stop":
+                            self.failure_message = "injected serve death"
+                        else:
+                            raise RuntimeError("injected stop failure")
+
+                deps = replace(
+                    deps,
+                    server_factory=lambda *a, **k: LateDyingServer(
+                        operations, *a, **k
+                    ),
+                )
+                result = run_start_session(
+                    make_start_request(csv_enabled=False),
+                    "immediate",
+                    get_default_instrument_profile(),
+                    sink,
+                    RecordingControls(operations),
+                    run_id="run-123",
+                    dependencies=deps,
+                )
+                # Summary was already emitted as ok and is not
+                # rewritten; the result, cleanup diagnostic, and exit
+                # code carry the failure instead.
+                self.assertTrue(sink.by_type("summary")[0].fields["ok"])
+                self.assertFalse(result.ok)
+                self.assertEqual("control_plane_error", result.reason)
+                if mode == "death_on_stop":
+                    self.assertIn("injected", result.fatal_error)
+                else:
+                    # Stop diagnostics record the exception type
+                    # only, never its message.
+                    self.assertIn("RuntimeError", result.fatal_error)
+                    self.assertNotIn("injected stop failure", result.fatal_error)
+                messages = [event.message for event in sink.by_type("message")]
+                self.assertTrue(
+                    any("software trigger server failed:" in m for m in messages)
+                )
+                cleanup_order = [
+                    "release_to_local",
+                    "close",
+                    "cleanup_release_to_local",
+                    "server_stop",
+                    "controls_uninstall",
+                ]
+                positions = [operations.index(step) for step in cleanup_order]
+                self.assertEqual(sorted(positions), positions)
+
+    def _cleanup_failing_dependencies(self, operations, failing, **kwargs):  # noqa: ANN001, ANN003
+        deps = self._dependencies(operations, **kwargs)
+
+        class FailingInstrument(RecordingInstrument):
+            def release_to_local(self) -> str:
+                operations.append("release_to_local")
+                if "release_to_local" in failing:
+                    raise RuntimeError("injected release failure SECRET")
+                return "release:ok"
+
+            def close(self) -> None:
+                operations.append("close")
+                if "close" in failing:
+                    raise failing["close"]
+
+            def cleanup_release_to_local(self) -> str:
+                operations.append("cleanup_release_to_local")
+                if "cleanup_release_to_local" in failing:
+                    raise RuntimeError("injected cleanup release failure")
+                return "cleanup:ok"
+
+        class FailingEngine(RecordingEngine):
+            def stop(self) -> None:
+                operations.append("engine_stop")
+                if "engine_stop" in failing:
+                    raise RuntimeError("injected engine stop failure")
+
+        return replace(
+            deps,
+            instrument_backend_factory=lambda *_a, **_k: FailingInstrument(operations),
+            engine_factory=lambda **_k: FailingEngine(
+                operations=operations,
+                errors=kwargs.get("errors", 0),
+                fatal_error=kwargs.get("fatal_error"),
+            ),
+        )
+
+    def _assert_cleanup_order(self, operations, *, server_stop=True):  # noqa: ANN001
+        cleanup_order = [
+            "release_to_local",
+            "close",
+            "cleanup_release_to_local",
+            *(["server_stop"] if server_stop else []),
+            "controls_uninstall",
+        ]
+        positions = [operations.index(step) for step in cleanup_order]
+        self.assertEqual(sorted(positions), positions)
+
+    def test_final_cleanup_step_failure_never_skips_remaining_steps(self):
+        # Each final-cleanup step raising in turn: the remaining
+        # steps still run in order, a cleanup diagnostic is emitted,
+        # and the already-sent ok summary is not rewritten while the
+        # result becomes a failure.
+        for step in (
+            "release_to_local",
+            "close",
+            "cleanup_release_to_local",
+            "controls_uninstall",
+        ):
+            with self.subTest(step=step):
+                operations: list[str] = []
+                sink = RecordingEventSink()
+                failing = {step: RuntimeError("injected close failure SECRET")}
+                deps = self._cleanup_failing_dependencies(operations, failing)
+
+                class FailingControls(RecordingControls):
+                    def uninstall(self) -> None:
+                        operations.append("controls_uninstall")
+                        if step == "controls_uninstall":
+                            raise RuntimeError("injected uninstall failure")
+
+                result = run_start_session(
+                    make_start_request(csv_enabled=False),
+                    "immediate",
+                    get_default_instrument_profile(),
+                    sink,
+                    FailingControls(operations),
+                    run_id="run-123",
+                    dependencies=deps,
+                )
+
+                self.assertTrue(sink.by_type("summary")[0].fields["ok"])
+                self.assertFalse(result.ok)
+                self.assertEqual("cleanup_error", result.reason)
+                self.assertIn("cleanup failed:", result.fatal_error)
+                self.assertNotIn("SECRET", result.fatal_error)
+                messages = [event.message for event in sink.by_type("message")]
+                self.assertTrue(
+                    any(m.startswith("cleanup failed:") for m in messages)
+                )
+                self.assertFalse(any("SECRET" in m for m in messages))
+                self._assert_cleanup_order(operations)
+
+    def test_final_cleanup_multiple_failures_all_recorded(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        failing = {
+            "release_to_local": True,
+            "close": RuntimeError("injected close failure"),
+            "cleanup_release_to_local": True,
+        }
+        deps = self._cleanup_failing_dependencies(operations, failing)
+
+        class FailingControls(RecordingControls):
+            def uninstall(self) -> None:
+                operations.append("controls_uninstall")
+                raise RuntimeError("injected uninstall failure")
+
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            FailingControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+
+        self.assertFalse(result.ok)
+        for step in (
+            "release_to_local",
+            "instrument close",
+            "cleanup_release_to_local",
+            "controls uninstall",
+        ):
+            self.assertIn(step, result.fatal_error)
+        self._assert_cleanup_order(operations)
+
+    def _return_value_cleanup_dependencies(
+        self, operations, release_results, cleanup_result, **kwargs
+    ):  # noqa: ANN001, ANN003
+        deps = self._dependencies(operations, **kwargs)
+        results = list(release_results)
+
+        class ReturnValueInstrument(RecordingInstrument):
+            def release_to_local(self) -> str:
+                operations.append("release_to_local")
+                return results.pop(0) if results else "release:ok"
+
+            def cleanup_release_to_local(self) -> str:
+                operations.append("cleanup_release_to_local")
+                return cleanup_result
+
+        return replace(
+            deps,
+            instrument_backend_factory=lambda *_a, **_k: ReturnValueInstrument(
+                operations
+            ),
+            sleep=lambda _seconds: None,
+        )
+
+    def test_return_value_cleanup_failures_override_success(self):
+        # Release steps report failure by status string instead of
+        # raising; that evidence must override success exactly
+        # like a raised cleanup error, with every step still run.
+        failed_release = (
+            "visa_clear:ok, *CLS:ok, ABOR:ok, "
+            "SYST:LOC:failed:VisaIOError, control_ren(0):ok"
+        )
+        cases = {
+            "release_and_cleanup_failed": (
+                [failed_release, failed_release],
+                "cleanup_open_or_release:failed:VisaIOError",
+                ("release_to_local retry failed: SYST:LOC:failed:VisaIOError",
+                 "cleanup_release_to_local failed: "
+                 "cleanup_open_or_release:failed:VisaIOError"),
+            ),
+            "abort_token_failed": (
+                ["visa_clear:ok, ABOR:failed:VisaIOError, SYST:LOC:ok"],
+                "cleanup:ok",
+                ("release_to_local failed: ABOR:failed:VisaIOError",),
+            ),
+            "clear_token_failed": (
+                ["visa_clear:failed:VisaIOError, SYST:LOC:ok"],
+                "cleanup:ok",
+                ("release_to_local failed: visa_clear:failed:VisaIOError",),
+            ),
+            "cleanup_close_failed": (
+                ["release:ok"],
+                "cleanup_open:ok, SYST:LOC:ok, "
+                "cleanup_close:failed:VisaIOError, cleanup_rm_close:ok",
+                ("cleanup_release_to_local failed: "
+                 "cleanup_close:failed:VisaIOError",),
+            ),
+            "not_connected": (
+                ["not_connected"],
+                "cleanup:ok",
+                ("release_to_local failed: not_connected",),
+            ),
+            "pyvisa_unavailable": (
+                ["release:ok"],
+                "pyvisa_unavailable",
+                ("cleanup_release_to_local failed: pyvisa_unavailable",),
+            ),
+        }
+        for name, (release_results, cleanup_result, expected) in cases.items():
+            with self.subTest(case=name):
+                operations: list[str] = []
+                sink = RecordingEventSink()
+                deps = self._return_value_cleanup_dependencies(
+                    operations, release_results, cleanup_result
+                )
+                result = run_start_session(
+                    make_start_request(csv_enabled=False),
+                    "immediate",
+                    get_default_instrument_profile(),
+                    sink,
+                    RecordingControls(operations),
+                    run_id="run-123",
+                    dependencies=deps,
+                )
+                self.assertTrue(sink.by_type("summary")[0].fields["ok"])
+                self.assertFalse(result.ok)
+                self.assertEqual("cleanup_error", result.reason)
+                for fragment in expected:
+                    self.assertIn(fragment, result.fatal_error)
+                messages = [e.message for e in sink.by_type("message")]
+                self.assertTrue(
+                    any(m.startswith("cleanup failed:") for m in messages)
+                )
+                self._assert_cleanup_order(operations)
+
+    def test_return_value_cleanup_success_spellings_do_not_fail(self):
+        # A retry that succeeds supersedes the transient failure;
+        # control_ren failures with SYST:LOC ok are the known LAN
+        # spelling and must not be misread as cleanup failure.
+        lan_release = (
+            "visa_clear:ok, *CLS:ok, ABOR:ok, SYST:LOC:ok, "
+            "control_ren(6):failed:VisaIOError, "
+            "control_ren(0):failed:VisaIOError"
+        )
+        cases = {
+            "retry_succeeds": (
+                ["SYST:LOC:failed:VisaIOError", "SYST:LOC:ok"],
+                "cleanup:ok",
+            ),
+            "lan_control_ren": (
+                [lan_release],
+                f"cleanup_open:ok, {lan_release}, "
+                "cleanup_close:ok, cleanup_rm_close:ok",
+            ),
+            "simulated": (
+                ["simulated_release_to_local"],
+                "simulated_cleanup_release_to_local",
+            ),
+            "dry_run": (
+                ["dry_run_release_to_local"],
+                "dry_run_cleanup_release_to_local",
+            ),
+        }
+        for name, (release_results, cleanup_result) in cases.items():
+            with self.subTest(case=name):
+                operations: list[str] = []
+                sink = RecordingEventSink()
+                deps = self._return_value_cleanup_dependencies(
+                    operations, release_results, cleanup_result
+                )
+                result = run_start_session(
+                    make_start_request(csv_enabled=False),
+                    "immediate",
+                    get_default_instrument_profile(),
+                    sink,
+                    RecordingControls(operations),
+                    run_id="run-123",
+                    dependencies=deps,
+                )
+                self.assertTrue(result.ok, result.fatal_error)
+                self.assertEqual("completed", result.reason)
+
+    def test_return_value_cleanup_failure_keeps_existing_fatal(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._return_value_cleanup_dependencies(
+            operations,
+            ["SYST:LOC:failed:VisaIOError", "SYST:LOC:failed:VisaIOError"],
+            "cleanup:ok",
+            fatal_error="capture failure: VisaIOError",
+        )
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("capture failure: VisaIOError", result.fatal_error)
+        messages = [e.message for e in sink.by_type("message")]
+        self.assertTrue(
+            any("cleanup failed: release_to_local retry" in m for m in messages)
+        )
+        self._assert_cleanup_order(operations)
+
+    def test_final_cleanup_base_exception_propagates_after_cleanup(self):
+        for exc in (KeyboardInterrupt(), SystemExit(9)):
+            with self.subTest(exc=type(exc).__name__):
+                operations: list[str] = []
+                sink = RecordingEventSink()
+                deps = self._cleanup_failing_dependencies(
+                    operations, {"close": exc}
+                )
+                with self.assertRaises(type(exc)):
+                    run_start_session(
+                        make_start_request(csv_enabled=False),
+                        "immediate",
+                        get_default_instrument_profile(),
+                        sink,
+                        RecordingControls(operations),
+                        run_id="run-123",
+                        dependencies=deps,
+                    )
+                self._assert_cleanup_order(operations)
+
+    def test_cleanup_failure_preserves_existing_fatal_error(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._cleanup_failing_dependencies(
+            operations,
+            {"close": RuntimeError("injected close failure")},
+            fatal_error="simulated read failure",
+            errors=1,
+        )
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("fatal_error", result.reason)
+        self.assertEqual("simulated read failure", result.fatal_error)
+        messages = [event.message for event in sink.by_type("message")]
+        self.assertTrue(any(m.startswith("cleanup failed:") for m in messages))
+        self._assert_cleanup_order(operations)
+
+    def test_main_cleanup_failure_fails_summary(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._cleanup_failing_dependencies(
+            operations, {"engine_stop": True}
+        )
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+        self.assertFalse(result.ok)
+        summary = sink.by_type("summary")[0]
+        self.assertFalse(summary.fields["ok"])
+        self.assertIn("engine stop failed", summary.fatal_error)
+        errors = sink.by_type("error")
+        self.assertEqual("cleanup_failed", errors[-1].fields["code"])
+        self._assert_cleanup_order(operations)
+
+    def test_worker_join_failure_still_cleans_up(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._dependencies(operations)
+
+        class JoinFailingThread(CompletedThread):
+            def start(self) -> None:
+                self._alive = True
+                self._target(**self._kwargs)
+
+            def join(self, timeout=None) -> None:  # noqa: ANN001, ARG002
+                operations.append("worker_join")
+                raise RuntimeError("injected join failure")
+
+        class StopControls(RecordingControls):
+            def poll_stop_requested(self) -> bool:
+                return True
+
+        deps = replace(deps, thread_factory=JoinFailingThread)
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            StopControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+        self.assertFalse(result.ok)
+        self.assertIn("worker join failed", result.fatal_error)
+        self.assertIn("worker_join", operations)
+        self._assert_cleanup_order(operations)
+
+    def test_cleanup_message_failure_still_cleans_up(self):
+        operations: list[str] = []
+
+        class CleanupMessageFailingSink(RecordingEventSink):
+            def emit(self, event: StartRunEvent) -> None:
+                if event.event == "message" and event.message.startswith(
+                    ("final cleanup", "release_to_local:", "cleanup_",
+                     "stopping software", "software trigger server stopped")
+                ):
+                    raise RuntimeError("injected message failure")
+                super().emit(event)
+
+        sink = CleanupMessageFailingSink()
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=self._dependencies(operations),
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("cleanup_error", result.reason)
+        self.assertIn("cleanup message failed", result.fatal_error)
+        self._assert_cleanup_order(operations)
+
+    def test_startup_failure_cleanup_steps_are_independent(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._cleanup_failing_dependencies(
+            operations, {"close": RuntimeError("injected close failure")}
+        )
+
+        class OccupiedServer(RecordingServer):
+            def start(self):  # noqa: ANN202
+                operations.append("server_start")
+                raise OSError("address already in use")
+
+        deps = replace(
+            deps,
+            server_factory=lambda *a, **k: OccupiedServer(operations, *a, **k),
+        )
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("startup_error", result.reason)
+        self.assertIn("failed to start software trigger server", result.fatal_error)
+        self.assertFalse(sink.by_type("summary")[0].fields["ok"])
+        self.assertNotIn("server_stop", operations)
+        self._assert_cleanup_order(operations, server_stop=False)
+
+    def test_controls_install_failure_is_startup_error_with_uninstall(self):
+        for stage in ("install", "after_connect"):
+            with self.subTest(stage=stage):
+                operations: list[str] = []
+                sink = RecordingEventSink()
+
+                class FailingControls(RecordingControls):
+                    def install(self, stop_controller) -> None:  # noqa: ANN001
+                        operations.append("controls_install")
+                        if stage == "install":
+                            raise RuntimeError("injected install failure")
+
+                    def after_connect(self, _sink, _run_id) -> None:  # noqa: ANN001
+                        operations.append("controls_after_connect")
+                        if stage == "after_connect":
+                            raise RuntimeError("injected install failure")
+
+                result = run_start_session(
+                    make_start_request(csv_enabled=False),
+                    "immediate",
+                    get_default_instrument_profile(),
+                    sink,
+                    FailingControls(operations),
+                    run_id="run-123",
+                    dependencies=self._dependencies(operations),
+                )
+                self.assertFalse(result.ok)
+                self.assertEqual("startup_error", result.reason)
+                self.assertFalse(sink.by_type("summary")[0].fields["ok"])
+                self.assertIn("controls_uninstall", operations)
+                if stage == "install":
+                    self.assertNotIn("connect", operations)
+                else:
+                    self._assert_cleanup_order(operations, server_stop=False)
 
     def test_run_start_session_fatal_error_returns_error_summary(self):
         operations: list[str] = []

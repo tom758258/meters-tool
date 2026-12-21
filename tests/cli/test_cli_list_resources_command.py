@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import io
 import json
 import unittest
+from contextlib import redirect_stderr
 from unittest.mock import patch
 
 from meters_tool_cli.cli import (
@@ -459,6 +461,50 @@ class CliListResourcesCommandTests(CliCommandHarnessMixin, unittest.TestCase):
         self.assertEqual("CRLF", mock_cmd.call_args.kwargs["serial_read_termination"])
         self.assertEqual("LF", mock_cmd.call_args.kwargs["serial_write_termination"])
 
+    @patch("meters_tool_cli.cli.VisaInstrument")
+    def test_list_resources_enumeration_failure_json_is_structured(self, mock_visa):
+        # Library loading and Resource Manager enumeration failures, in
+        # every verify/live-only combination, must produce exactly one
+        # Schema v2 error object, exit 3, and a stderr diagnostic.
+        failures = [
+            OSError("VISA library not found"),
+            RuntimeError("resource manager enumeration failed"),
+        ]
+        for failure in failures:
+            for kwargs in ({}, {"verify": True}, {"live_only": True}):
+                with self.subTest(failure=failure, kwargs=kwargs):
+                    mock_visa.list_resources.side_effect = failure
+                    mock_visa.verify_resource.reset_mock()
+                    lines = []
+                    stderr = io.StringIO()
+                    with redirect_stderr(stderr):
+                        rc = cmd_list_resources(
+                            output_format="json", print_fn=lines.append, **kwargs
+                        )
+                    self.assertEqual(3, rc)
+                    self.assertEqual(1, len(lines))
+                    payload = json.loads(lines[0])
+                    self.assertEqual("error", payload["event"])
+                    self.assertEqual("list-resources", payload["command"])
+                    self.assertEqual("error", payload["status"])
+                    self.assertEqual(2, payload["schema_version"])
+                    self.assertEqual(3, payload["exit_code"])
+                    self.assertIn(str(failure), payload["message"])
+                    self.assertIn(str(failure), stderr.getvalue())
+                    self.assertNotIn("Traceback", stderr.getvalue())
+                    mock_visa.verify_resource.assert_not_called()
+
+    @patch("meters_tool_cli.cli.VisaInstrument")
+    def test_list_resources_enumeration_failure_text_has_no_traceback(self, mock_visa):
+        mock_visa.list_resources.side_effect = OSError("VISA library not found")
+        lines = []
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            rc = cmd_list_resources(print_fn=lines.append)
+        self.assertEqual(3, rc)
+        self.assertEqual([], lines)
+        self.assertIn("VISA library not found", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
 
 
 if __name__ == "__main__":

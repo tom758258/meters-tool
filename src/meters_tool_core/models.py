@@ -430,7 +430,8 @@ def find_instrument_profile_by_idn(idn: str) -> InstrumentProfile:
     for profile in INSTRUMENT_PROFILES:
         if profile.matches_idn(idn):
             return profile
-    raise ValueError(f"Unsupported instrument IDN: {idn}")
+    # The reported identity may contain a serial number.
+    raise ValueError("Unsupported instrument IDN")
 
 
 @dataclass(frozen=True)

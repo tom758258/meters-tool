@@ -482,12 +482,13 @@ class CliStartOutputTests(CliCommandHarnessMixin, unittest.TestCase):
         events = self._parse_jsonl_events(output)
         errors = [event for event in events if event["event"] == "error"]
         self.assertTrue(errors)
-        self.assertIn("simulated read failure", errors[-1]["message"])
+        self.assertIn("capture failure: RuntimeError", errors[-1]["message"])
+        self.assertNotIn("simulated read failure", errors[-1]["message"])
         summary = [event for event in events if event["event"] == "summary"][-1]
         self.assertEqual(0, summary["captured"])
         self.assertEqual(1, summary["errors"])
         self.assertIs(False, summary["ok"])
-        self.assertIn("simulated read failure", summary["fatal_error"]["details"]["domain_error"])
+        self.assertNotIn("simulated read failure", summary["fatal_error"]["details"]["domain_error"])
 
     def test_start_simulate_jsonl_emits_error_on_malformed_buffered_read(self):
         parser = build_parser()
@@ -524,7 +525,8 @@ class CliStartOutputTests(CliCommandHarnessMixin, unittest.TestCase):
         errors = [event for event in events if event["event"] == "error"]
         self.assertTrue(errors)
         self.assertIn("buffered capture failure", errors[-1]["message"])
-        self.assertIn("Expected 2 buffered readings, got 1", errors[-1]["message"])
+        self.assertIn("buffered capture failure: RuntimeError", errors[-1]["message"])
+        self.assertNotIn("Expected 2 buffered readings", errors[-1]["message"])
         summary = [event for event in events if event["event"] == "summary"][-1]
         self.assertEqual(0, summary["captured"])
         self.assertEqual(1, summary["errors"])
@@ -636,3 +638,92 @@ class CliStartOutputTests(CliCommandHarnessMixin, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CliEventEmitterBrokenPipeTests(unittest.TestCase):
+    def test_broken_pipe_marks_failure_suppresses_stdout_and_notifies_once(self):
+        from meters_tool_cli._runtime_output import CliEventEmitter
+
+        calls = []
+        callbacks = []
+
+        def broken_print(text, file=None):
+            calls.append((text, file))
+            if file is None:
+                raise BrokenPipeError(32, "Broken pipe")
+
+        emitter = CliEventEmitter(print_fn=broken_print, output_format="jsonl")
+        emitter.set_output_failure_callback(lambda: callbacks.append("stop"))
+        emitter.line("first")
+        emitter.line("second")
+        emitter.summary(1, 0)
+        self.assertTrue(emitter.output_failed)
+        self.assertIn("Broken pipe", emitter.output_failure_message)
+        self.assertEqual(["stop"], callbacks)
+        # Only the first stdout write was attempted; later writes are
+        # suppressed so cleanup cannot be interrupted by the dead pipe.
+        self.assertEqual(1, len([call for call in calls if call[1] is None]))
+
+    def test_text_mode_error_still_reaches_stderr_after_stdout_failure(self):
+        from meters_tool_cli._runtime_output import CliEventEmitter
+
+        stderr_lines = []
+
+        def broken_print(text, file=None):
+            if file is None:
+                raise BrokenPipeError(32, "Broken pipe")
+            stderr_lines.append(text)
+
+        emitter = CliEventEmitter(print_fn=broken_print, output_format="text")
+        emitter.line("status line")
+        emitter.error("diagnostic")
+        self.assertTrue(emitter.output_failed)
+        self.assertEqual(["diagnostic"], stderr_lines)
+
+    def test_windows_einval_pipe_error_marks_output_failure(self):
+        # On Windows a closed stdout pipe surfaces as OSError EINVAL
+        # instead of BrokenPipeError.
+        from meters_tool_cli._runtime_output import CliEventEmitter
+
+        def broken_print(text, file=None):
+            if file is None:
+                raise OSError(22, "Invalid argument")
+
+        emitter = CliEventEmitter(print_fn=broken_print, output_format="jsonl")
+        emitter.line("first")
+        self.assertTrue(emitter.output_failed)
+
+    def test_enospc_stdout_marks_output_failure(self):
+        # Stdout redirected to a full device is the same delivery
+        # failure as a closed pipe at the output boundary.
+        from meters_tool_cli._runtime_output import CliEventEmitter
+
+        def full_print(text, file=None):
+            if file is None:
+                raise OSError(28, "No space left on device")
+
+        emitter = CliEventEmitter(print_fn=full_print, output_format="jsonl")
+        emitter.line("first")
+        self.assertTrue(emitter.output_failed)
+        self.assertIn("No space left", emitter.output_failure_message)
+
+
+class CliMainOutputClassificationTests(unittest.TestCase):
+    def test_non_output_oserror_is_not_misclassified_as_stdout_failure(self):
+        # EINVAL/EPIPE/ENOSPC from a non-output operation (handler,
+        # socket, CSV) must keep its identity; only known stdout
+        # writes are output delivery failures.
+        from unittest.mock import patch
+
+        from meters_tool_cli import cli
+
+        for errno_value in (22, 32, 28):
+            with self.subTest(errno=errno_value):
+                with patch.object(
+                    cli,
+                    "_main",
+                    side_effect=OSError(errno_value, "injected"),
+                ):
+                    with self.assertRaises(OSError) as caught:
+                        cli.main([])
+                self.assertEqual(errno_value, caught.exception.errno)

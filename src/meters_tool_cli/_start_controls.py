@@ -50,9 +50,19 @@ class WindowsConsoleStopHandler:
     def uninstall(self) -> None:
         if not self.installed or self._kernel32 is None or self._handler is None:
             return
-        self._restore_input_mode()
-        self._kernel32.SetConsoleCtrlHandler(self._handler, False)
+        first_error: BaseException | None = None
+        try:
+            self._restore_input_mode()
+        except BaseException as exc:
+            first_error = exc
+        try:
+            self._kernel32.SetConsoleCtrlHandler(self._handler, False)
+        except BaseException as exc:
+            if first_error is None:
+                first_error = exc
         self.installed = False
+        if first_error is not None:
+            raise first_error
 
     def _handle(self, ctrl_type: int) -> bool:
         if ctrl_type not in (self._CTRL_C_EVENT, self._CTRL_BREAK_EVENT):
@@ -118,9 +128,11 @@ class CliStartRunControls:
         self,
         console_handler_factory=WindowsConsoleStopHandler,  # noqa: ANN001
         keyboard_poller_factory=WindowsKeyboardStopPoller,  # noqa: ANN001
+        emitter=None,  # noqa: ANN001
     ) -> None:
         self._console_handler_factory = console_handler_factory
         self._keyboard_poller_factory = keyboard_poller_factory
+        self._emitter = emitter
         self._stop_controller: StopController | None = None
         self._previous_signal_handlers = []
         self._windows_console_stop_handler = None
@@ -128,23 +140,39 @@ class CliStartRunControls:
 
     def install(self, stop_controller: StopController) -> None:
         self._stop_controller = stop_controller
+        try:
+            if self._emitter is not None:
+                self._emitter.set_output_failure_callback(
+                    stop_controller.request_output_stop
+                )
 
-        def handle_stop_signal(signum, frame):  # noqa: ARG001
-            stop_controller.request_signal_stop()
+            def handle_stop_signal(signum, frame):  # noqa: ARG001
+                stop_controller.request_signal_stop()
 
-        self._previous_signal_handlers.append(
-            (signal.SIGINT, signal.signal(signal.SIGINT, handle_stop_signal))
-        )
-        if hasattr(signal, "SIGTERM"):
             self._previous_signal_handlers.append(
-                (signal.SIGTERM, signal.signal(signal.SIGTERM, handle_stop_signal))
+                (signal.SIGINT, signal.signal(signal.SIGINT, handle_stop_signal))
             )
-        if hasattr(signal, "SIGBREAK"):
-            self._previous_signal_handlers.append(
-                (signal.SIGBREAK, signal.signal(signal.SIGBREAK, handle_stop_signal))
+            if hasattr(signal, "SIGTERM"):
+                self._previous_signal_handlers.append(
+                    (signal.SIGTERM, signal.signal(signal.SIGTERM, handle_stop_signal))
+                )
+            if hasattr(signal, "SIGBREAK"):
+                self._previous_signal_handlers.append(
+                    (signal.SIGBREAK, signal.signal(signal.SIGBREAK, handle_stop_signal))
+                )
+            self._windows_console_stop_handler = self._console_handler_factory(
+                stop_controller
             )
-        self._windows_console_stop_handler = self._console_handler_factory(stop_controller)
-        self._keyboard_stop_poller = self._keyboard_poller_factory()
+            self._keyboard_stop_poller = self._keyboard_poller_factory()
+        except BaseException:
+            # Roll back whatever was partially installed so a failed
+            # install cannot leave signal handlers or the output
+            # callback behind; the original failure still propagates.
+            try:
+                self.uninstall()
+            except Exception:
+                pass
+            raise
 
     def after_connect(self, event_sink, run_id: str) -> None:  # noqa: ANN001
         if self._windows_console_stop_handler is None:
@@ -168,8 +196,28 @@ class CliStartRunControls:
         return bool(self._keyboard_stop_poller.poll_stop_requested())
 
     def uninstall(self) -> None:
+        # Each removal runs even when an earlier one fails, so signal
+        # handlers are always restored; the first failure is raised
+        # after every step so the caller can record it.
+        first_error: BaseException | None = None
+
+        def attempt(action) -> None:  # noqa: ANN001
+            nonlocal first_error
+            try:
+                action()
+            except BaseException as exc:
+                if first_error is None:
+                    first_error = exc
+
+        if self._emitter is not None:
+            attempt(lambda: self._emitter.set_output_failure_callback(None))
         if self._windows_console_stop_handler is not None:
-            self._windows_console_stop_handler.uninstall()
-        for sig, previous_handler in self._previous_signal_handlers:
-            signal.signal(sig, previous_handler)
-        self._previous_signal_handlers = []
+            attempt(self._windows_console_stop_handler.uninstall)
+        handlers, self._previous_signal_handlers = (
+            self._previous_signal_handlers,
+            [],
+        )
+        for sig, previous_handler in handlers:
+            attempt(lambda sig=sig, h=previous_handler: signal.signal(sig, h))
+        if first_error is not None:
+            raise first_error

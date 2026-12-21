@@ -95,10 +95,27 @@ class StartControlPlaneHandle:
     stop_url: str | None = None
     status_url: str | None = None
     _stop_fn: Callable[[], None] = field(default=lambda: None, repr=False, compare=False)
+    _failure_fn: Callable[[], str | None] = field(
+        default=lambda: None, repr=False, compare=False
+    )
+    _recorded_failures: list[str] = field(
+        default_factory=list, repr=False, compare=False
+    )
 
     @property
     def active(self) -> bool:
         return self.host is not None and self.port is not None
+
+    @property
+    def failure(self) -> str | None:
+        """Latched control-plane failure discovered at any stage."""
+        if self._recorded_failures:
+            return self._recorded_failures[0]
+        return self._failure_fn()
+
+    def record_failure(self, message: str) -> None:
+        if message and message not in self._recorded_failures:
+            self._recorded_failures.append(message)
 
     def stop(self) -> None:
         self._stop_fn()
@@ -166,6 +183,7 @@ class SoftwareTriggerControlPlane:
             stop_url=f"{base_url}/stop",
             status_url=f"{base_url}/status",
             _stop_fn=server.stop,
+            _failure_fn=lambda: getattr(server, "failure_message", None),
         )
 
 
@@ -214,6 +232,20 @@ class StopController:
         self._stop_engine()
 
     def request_http_stop(self) -> None:
+        with self._lock:
+            self.stop = True
+        self._stop_engine()
+
+    def request_output_stop(self) -> None:
+        # The event output channel failed (for example a closed stdout
+        # pipe); stop acquisition through the same path as other stops.
+        with self._lock:
+            self.stop = True
+        self._stop_engine()
+
+    def request_control_plane_stop(self) -> None:
+        # The HTTP control plane died; no command/stop/status request
+        # can arrive, so a waiting acquisition must not wait forever.
         with self._lock:
             self.stop = True
         self._stop_engine()

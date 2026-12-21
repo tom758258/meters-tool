@@ -146,7 +146,8 @@ def test_observation_failure_preserves_final_drain_and_failed_result(failure):
     assert engine.stats.errors == 1
     assert engine.stats.stop_reason == "fatal_error"
     assert engine.stats.final_drain_complete is True
-    assert str(failure) in engine.fatal_error
+    assert type(failure).__name__ in engine.fatal_error
+    assert str(failure) not in engine.fatal_error
     assert not engine.ok
 
 
@@ -501,4 +502,5 @@ def test_runner_tail_active_does_not_erase_observation_failure():
     summary = next(i for i, e in enumerate(events) if e.event == "summary")
     assert active < min(samples) <= max(samples) < ended < summary
     assert events[summary].fields["ok"] is False
-    assert "observation timeout" in events[summary].fatal_error
+    assert "TimeoutError" in events[summary].fatal_error
+    assert "observation timeout" not in events[summary].fatal_error

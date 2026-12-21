@@ -137,6 +137,81 @@ class WebUiRunPlanValidationTests(unittest.TestCase):
             response.json()["detail"],
         )
 
+    def test_plan_and_runs_reject_unknown_fields(self):
+        client, csv_path = make_api_client(self)
+        base = {
+            "resource": "SIM::34461A",
+            "instrument_model": "34461A",
+            "csv": str(csv_path),
+            "trigger_mode": "immediate",
+            "measurement": "voltage-dc",
+            "max_samples": 1,
+        }
+        # A misspelled simulate flag must be rejected, never silently
+        # treated as a live run.
+        for path, extra in (
+            ("/api/plan", {"unknown_field": 1}),
+            ("/api/runs", {"unknown_field": 1}),
+            ("/api/runs", {"simualte": True}),
+            ("/api/plan", {"simualte": True}),
+        ):
+            with self.subTest(path=path, extra=extra):
+                response = client.post(path, json={**base, **extra})
+                self.assertEqual(422, response.status_code)
+        self.assertFalse(csv_path.exists())
+
+    def test_plan_and_runs_reject_non_finite_unknown_field_values(self):
+        # 1e400 is valid JSON that parses to infinity; echoing it in
+        # the 422 detail must not turn the response into a 500.
+        client, csv_path = make_api_client(self)
+        for path in ("/api/plan", "/api/runs"):
+            for body in (
+                '{"unknown_field": 1e400}',
+                '{"unknown_field": {"nested": -1e400}}',
+                '{"max_samples": 1e400}',
+            ):
+                with self.subTest(path=path, body=body):
+                    response = client.post(
+                        path,
+                        content=body,
+                        headers={"content-type": "application/json"},
+                    )
+                    self.assertEqual(422, response.status_code)
+        self.assertFalse(csv_path.exists())
+        # The diagnostics endpoint validates through FastAPI; its
+        # 422 detail must also stay JSON-serializable.
+        for body in (
+            '{"resource": "SIM::34461A", "unknown_field": 1e400}',
+            '{"resource": 1e400}',
+        ):
+            with self.subTest(body=body):
+                response = client.post(
+                    "/api/diagnostics/error-queue",
+                    content=body,
+                    headers={"content-type": "application/json"},
+                )
+                self.assertEqual(422, response.status_code)
+
+    def test_runs_rejects_model_mode_camel_case_with_dedicated_message(self):
+        client, csv_path = make_api_client(self)
+        response = client.post(
+            "/api/runs",
+            json={
+                "resource": "SIM::34461A",
+                "csv": str(csv_path),
+                "simulate": True,
+                "modelMode": "auto",
+                "trigger_mode": "immediate",
+                "max_samples": 1,
+            },
+        )
+        self.assertEqual(422, response.status_code)
+        self.assertEqual(
+            "model_mode/modelMode is not supported; use instrument_model only",
+            response.json()["detail"],
+        )
+        self.assertFalse(csv_path.exists())
+
     def test_start_validation_uses_selected_34460a_profile(self):
         client, csv_path = make_api_client(self)
 
