@@ -23,6 +23,7 @@ from meters_tool_core.runner import (
 from meters_tool_core.session import NoOpControlPlane, StartRunEvent
 from meters_tool_core.support_policy import SUPPORT_POLICY_MODE_VALIDATION
 from meters_tool_core.simulator import SimulatedVisaInstrument
+from meters_tool_core.streaming import RunBoundStreamState
 
 
 def make_start_request(**overrides) -> StartRequest:  # noqa: ANN003
@@ -46,6 +47,24 @@ class RecordingEventSink:
 
     def by_type(self, event_type: str) -> list[StartRunEvent]:
         return [event for event in self.events if event.event == event_type]
+
+
+class OutputFailingEventSink(RecordingEventSink):
+    """Records events and reports output failure from a chosen event on."""
+
+    def __init__(self, fail_on_event: str | None = None, fail_on_message: str | None = None):
+        super().__init__()
+        self.output_failed = fail_on_event is None and fail_on_message is None
+        self.output_failure_message = "stdout output failed: Broken pipe"
+        self._fail_on_event = fail_on_event
+        self._fail_on_message = fail_on_message
+
+    def emit(self, event: StartRunEvent) -> None:
+        super().emit(event)
+        if event.event == self._fail_on_event:
+            self.output_failed = True
+        if self._fail_on_message is not None and event.message == self._fail_on_message:
+            self.output_failed = True
 
 
 class RecordingControls:
@@ -202,6 +221,14 @@ class StopControllerTests(unittest.TestCase):
         self.assertEqual(2, controller.interrupt_count)
         self.assertEqual(["stop", "stop"], calls)
         self.assertEqual(2, len(controller.pop_messages()))
+
+    def test_output_stop_stops_engine_without_interrupt_message(self):
+        calls = []
+        controller = StopController(lambda: calls.append("stop"))
+        controller.request_output_stop()
+        self.assertTrue(controller.stop)
+        self.assertEqual(["stop"], calls)
+        self.assertEqual([], controller.pop_messages())
 
     def test_http_stop_does_not_count_as_keyboard_interrupt(self):
         calls = []
@@ -468,6 +495,134 @@ class CoreRunnerTests(unittest.TestCase):
         self.assertNotIn("close", operations)
         self.assertNotIn("cleanup_release_to_local", operations)
         self.assertNotIn("server_stop", operations)
+
+    def test_control_port_in_use_reports_startup_failure_and_cleans_up(self):
+        for streaming in (False, True):
+            with self.subTest(streaming=streaming):
+                operations: list[str] = []
+                sink = RecordingEventSink()
+                deps = self._dependencies(operations)
+
+                class OccupiedServer:
+                    def start(self):
+                        raise OSError(98, "Address already in use")
+
+                    def stop(self):  # pragma: no cover - never started
+                        operations.append("server_stop")
+
+                deps = replace(deps, server_factory=lambda *a, **k: OccupiedServer())
+                stream_state = RunBoundStreamState("run-123") if streaming else None
+                result = run_start_session(
+                    make_start_request(sw_trigger_port=8765, csv_enabled=False),
+                    "immediate",
+                    get_default_instrument_profile(),
+                    sink,
+                    RecordingControls(operations),
+                    run_id="run-123",
+                    dependencies=deps,
+                    **({"stream_state": stream_state} if stream_state else {}),
+                )
+
+                self.assertFalse(result.ok)
+                self.assertEqual("startup_error", result.reason)
+                self.assertIn("8765", result.fatal_error)
+                self.assertEqual([], sink.by_type("ready"))
+                self.assertEqual([], sink.by_type("sample"))
+                statuses = [event.message for event in sink.by_type("status")]
+                self.assertNotIn("stream active", statuses)
+                self.assertNotIn("stream ended", statuses)
+                errors = sink.by_type("error")
+                summaries = sink.by_type("summary")
+                self.assertEqual(1, len(errors))
+                self.assertEqual(1, len(summaries))
+                self.assertEqual("run-123", errors[0].run_id)
+                self.assertEqual(errors[0].run_id, summaries[0].run_id)
+                self.assertEqual("startup_failed", errors[0].fields["code"])
+                self.assertFalse(summaries[0].fields["ok"])
+                self.assertIn("Address already in use", summaries[0].fatal_error)
+                self.assertNotIn("engine_run:immediate:neg", operations)
+                cleanup_order = [
+                    "release_to_local",
+                    "close",
+                    "cleanup_release_to_local",
+                    "controls_uninstall",
+                ]
+                positions = [operations.index(step) for step in cleanup_order]
+                self.assertEqual(sorted(positions), positions)
+                self.assertNotIn("server_stop", operations)
+
+    def test_output_failure_before_startup_skips_connect_and_measurement(self):
+        operations: list[str] = []
+        sink = OutputFailingEventSink()
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=self._dependencies(operations),
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("output_error", result.reason)
+        self.assertNotIn("connect", operations)
+        self.assertNotIn("engine_run:immediate:neg", operations)
+        self.assertEqual(1, len(sink.by_type("error")))
+        self.assertFalse(sink.by_type("summary")[0].fields["ok"])
+        self.assertIn("controls_uninstall", operations)
+
+    def test_output_failure_on_ready_skips_measurement_but_cleans_up(self):
+        operations: list[str] = []
+        sink = OutputFailingEventSink(fail_on_event="ready")
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=self._dependencies(operations),
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("output_error", result.reason)
+        self.assertNotIn("engine_run:immediate:neg", operations)
+        cleanup_order = [
+            "release_to_local",
+            "close",
+            "cleanup_release_to_local",
+            "server_stop",
+            "controls_uninstall",
+        ]
+        positions = [operations.index(step) for step in cleanup_order]
+        self.assertEqual(sorted(positions), positions)
+
+    def test_output_failure_during_final_cleanup_overrides_success(self):
+        operations: list[str] = []
+        sink = OutputFailingEventSink(fail_on_message="final cleanup starting")
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=self._dependencies(operations),
+        )
+        # The summary was already emitted as ok before output failed;
+        # the result must still not be a success, and cleanup completes
+        # in the original order.
+        self.assertTrue(sink.by_type("summary")[0].fields["ok"])
+        self.assertFalse(result.ok)
+        self.assertEqual("output_error", result.reason)
+        cleanup_order = [
+            "release_to_local",
+            "close",
+            "cleanup_release_to_local",
+            "server_stop",
+            "controls_uninstall",
+        ]
+        positions = [operations.index(step) for step in cleanup_order]
+        self.assertEqual(sorted(positions), positions)
 
     def test_run_start_session_fatal_error_returns_error_summary(self):
         operations: list[str] = []

@@ -218,6 +218,13 @@ class StopController:
             self.stop = True
         self._stop_engine()
 
+    def request_output_stop(self) -> None:
+        # The event output channel failed (for example a closed stdout
+        # pipe); stop acquisition through the same path as other stops.
+        with self._lock:
+            self.stop = True
+        self._stop_engine()
+
     def request_signal_stop(self) -> None:
         with self._lock:
             self.interrupt_count += 1

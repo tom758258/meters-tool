@@ -173,3 +173,121 @@ def test_tracked_cli_help_runtime_bundle_matches_generator(tmp_path: Path) -> No
         assert fresh == tracked, f"tracked CLI Help asset is stale: {name}"
     assert not (runtime_help_dir / "webui.html").exists()
     assert not (runtime_help_dir / "webui.zh-TW.html").exists()
+
+
+def test_render_markdown_rejects_raw_html_and_unsafe_links() -> None:
+    generator = load_generator_module()
+    rejected = [
+        "<script>alert(1)</script>",
+        '<div onclick="alert(1)">hi</div>',
+        '<a href="javascript:alert(1)">x</a>',
+        '<a id="x" onclick="alert(1)"></a>',
+        '<a id="x" id="y"></a>',
+        '<a id="x">',
+        "</a>",
+        '<img src="https://example.com/x.png">',
+        "text <br> more",
+        "<!-- comment -->",
+        "[x](javascript:alert(1))",
+        "[x](JaVaScRiPt:alert(1))",
+        "[x](&#106;avascript:alert(1))",
+        "[x](data:text/html;base64,PHNjcmlwdD4=)",
+        "[x](vbscript:msgbox)",
+        "[x](file:///etc/passwd)",
+        "[x](//example.com/path)",
+        "[x](/absolute/path)",
+        r"[x](\\example.com\path)",
+        "[x][ref]\n\n[ref]: data:text/html,hi",
+        "![img](https://example.com/x.png)",
+        "[x](mailto:user@example.com)",
+    ]
+    for source in rejected:
+        try:
+            generator.render_markdown(source, "test.md")
+        except SystemExit:
+            continue
+        raise AssertionError(f"expected rejection: {source!r}")
+
+
+def test_render_markdown_allows_anchors_code_examples_and_safe_links() -> None:
+    generator = load_generator_module()
+    allowed = [
+        '<a id="section" name="section"></a>\n\n# Title',
+        "<a name='section' id='section'></a>\n\n# Title",
+        '<A NAME="section" ID="section"></A>\n\n# Title',
+        '<a id="section"></a>\n\n# Title',
+        '<a name="section"></a>\n\n# Title',
+        "`<script>alert(1)</script>`",
+        "```html\n<script>alert(1)</script>\n```",
+        "[x](#section) [y](supported-models.html) [z](https://example.com)",
+        "[x](http://example.com) [y](../core/supported-models.md)",
+        "a < b &copy; c",
+    ]
+    for source in allowed:
+        rendered = generator.render_markdown(source, "test.md")
+        assert rendered
+
+
+def test_render_page_placeholder_text_in_title_and_content_is_literal() -> None:
+    generator = load_generator_module()
+    template = " ".join(generator.REQUIRED_PLACEHOLDERS)
+    rendered = generator.render_page(
+        template,
+        lang="en",
+        title="{{HELP_CONTENT}}",
+        chrome=generator.HELP_CHROME["en"],
+        content="body {{HELP_TITLE}} text",
+    )
+    assert "{{HELP_CONTENT}}" in rendered
+    assert "body {{HELP_TITLE}} text" in rendered
+
+
+def test_render_page_rejects_missing_duplicate_and_unknown_placeholders() -> None:
+    generator = load_generator_module()
+    templates = [
+        " ".join(generator.REQUIRED_PLACEHOLDERS[:-1]),
+        " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{HELP_TITLE}}",
+        " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{HELP_UNKNOWN}}",
+    ]
+    for template in templates:
+        try:
+            generator.render_page(
+                template,
+                lang="en",
+                title="Title",
+                chrome=generator.HELP_CHROME["en"],
+                content="body",
+            )
+        except SystemExit:
+            continue
+        raise AssertionError(f"expected rejection: {template!r}")
+
+
+def test_generate_bundle_failure_leaves_output_untouched(tmp_path: Path) -> None:
+    generator = load_generator_module()
+    repo = tmp_path / "repo"
+    (repo / "docs" / "help").mkdir(parents=True)
+    (repo / "docs" / "help" / "template.html").write_text(
+        " ".join(generator.REQUIRED_PLACEHOLDERS), encoding="utf-8"
+    )
+    (repo / "docs" / "help" / "help.css").write_text("body {}", encoding="utf-8")
+    for source_name, _output_name, _lang in generator.HELP_SOURCES:
+        source = repo / source_name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("# Title\n\nbody\n", encoding="utf-8")
+    bad_source = repo / generator.HELP_SOURCES[-1][0]
+    bad_source.write_text("# Title\n\n<script>alert(1)</script>\n", encoding="utf-8")
+    generator.REPO_ROOT = repo
+
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    sentinel = output_dir / "cli.html"
+    sentinel.write_text("previous good page", encoding="utf-8")
+    try:
+        generator.generate_help_bundle(output_dir)
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("expected generation to fail")
+    assert sentinel.read_text(encoding="utf-8") == "previous good page"
+    assert {item.name for item in output_dir.iterdir()} == {"cli.html"}

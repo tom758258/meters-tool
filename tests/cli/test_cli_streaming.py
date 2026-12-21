@@ -81,7 +81,10 @@ def test_streaming_text_rejected_before_profile_resolution(monkeypatch, capsys):
 
 def test_streaming_explicit_csv_writes_only_requested_file(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("meters_tool_cli.cli.CliStartRunControls", NoOpStartRunControls)
+    monkeypatch.setattr(
+        "meters_tool_cli.cli.CliStartRunControls",
+        lambda emitter=None: NoOpStartRunControls(),
+    )
     monkeypatch.setattr("meters_tool_core.runner.SoftwareTriggerAdapter", FakeStartServer)
     args = build_parser().parse_args([
         "start-trigger-record", "--resource", "SIM::34461A", "--simulate",
@@ -103,7 +106,10 @@ def test_runtime_warnings_and_ready_share_stream_state_only_when_opted_in(
 ):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("meters_tool_cli.cli.generate_buffer_overflow_warnings", lambda *a, **kw: ["test warning"])
-    monkeypatch.setattr("meters_tool_cli.cli.CliStartRunControls", NoOpStartRunControls)
+    monkeypatch.setattr(
+        "meters_tool_cli.cli.CliStartRunControls",
+        lambda emitter=None: NoOpStartRunControls(),
+    )
     monkeypatch.setattr("meters_tool_core.runner.SoftwareTriggerAdapter", FakeStartServer)
     args = build_parser().parse_args([
         "start-trigger-record", "--resource", "SIM::34461A", "--simulate",

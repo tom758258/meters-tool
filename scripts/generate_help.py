@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import html
+from html.parser import HTMLParser
 import json
 import re
 import shutil
@@ -46,10 +47,36 @@ REQUIRED_PLACEHOLDERS = (
     "{{HELP_CONTENT}}",
 )
 
+_PLACEHOLDER_RE = re.compile(r"\{\{HELP_[A-Z_]+\}\}")
+
 HELP_LINK_REWRITES = (
     ('href="../core/supported-models.zh-TW.md', 'href="supported-models.zh-TW.html'),
     ('href="../core/supported-models.md', 'href="supported-models.html'),
 )
+
+# Raw HTML in a Help source is rejected (fail closed) except an explicit
+# anchor carrying only id and/or name attributes, in either order and with
+# any HTML quote style. The Traditional Chinese WebUI guide uses anchors
+# with both id and name set to the same value. Python-Markdown stashes raw
+# HTML separately from the tags it generates, so code spans and fenced code
+# examples are not mistaken for raw HTML; its generated fenced-code blocks
+# and character references also pass through that stash and are allowed.
+_ANCHOR_ATTRIBUTE = (
+    r"(?:id|name)\s*=\s*"
+    r"(?:\"[^\s\"'<>=`/]+\"|'[^\s\"'<>=`/]+'|[^\s\"'<>=`/]+)"
+)
+_ANCHOR_OPEN_RE = re.compile(
+    rf"<a(?:\s+{_ANCHOR_ATTRIBUTE}){{1,2}}\s*/?>",
+    re.IGNORECASE,
+)
+_ANCHOR_CLOSE_RE = re.compile(r"</a\s*>", re.IGNORECASE)
+_FENCED_CODE_RE = re.compile(
+    r'<pre><code(?: class="language-[^"<]*")?>[^<]*</code></pre>\n?',
+    re.DOTALL,
+)
+_ENTITY_RE = re.compile(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);")
+_SCHEME_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*):")
+_ALLOWED_LINK_SCHEMES = {"http", "https"}
 
 
 def escape_html_attribute(value: str) -> str:
@@ -68,14 +95,22 @@ def fail(message: str) -> None:
     raise SystemExit(f"Error: {message}")
 
 
+def _validate_template_placeholders(template: str) -> None:
+    found = _PLACEHOLDER_RE.findall(template)
+    for placeholder in REQUIRED_PLACEHOLDERS:
+        if found.count(placeholder) != 1:
+            fail(f"Help template must contain {placeholder} exactly once.")
+    unknown = sorted(set(found) - set(REQUIRED_PLACEHOLDERS))
+    if unknown:
+        fail(f"Help template contains unknown placeholder: {unknown[0]}")
+
+
 def load_help_template() -> str:
     template_path = REPO_ROOT / TEMPLATE_RELATIVE_PATH
     if not template_path.is_file():
         fail(f"Help template not found: {TEMPLATE_RELATIVE_PATH}")
     template = template_path.read_text(encoding="utf-8")
-    for placeholder in REQUIRED_PLACEHOLDERS:
-        if template.count(placeholder) != 1:
-            fail(f"Help template must contain {placeholder} exactly once.")
+    _validate_template_placeholders(template)
     return template
 
 
@@ -86,16 +121,100 @@ def extract_document_title(markdown_text: str, source_name: str) -> str:
     return match.group(1).strip()
 
 
-def render_markdown(markdown_text: str) -> str:
-    return markdown.markdown(
-        markdown_text,
+def _validate_raw_html(raw_blocks: list[str], source_name: str) -> None:
+    anchor_opens = 0
+    anchor_closes = 0
+    for raw in raw_blocks:
+        if _ENTITY_RE.fullmatch(raw) or _FENCED_CODE_RE.fullmatch(raw):
+            continue
+        if _ANCHOR_OPEN_RE.fullmatch(raw.strip()):
+            attribute_names = re.findall(
+                r"\b(id|name)\s*=", raw, flags=re.IGNORECASE
+            )
+            if len(attribute_names) != len(
+                {name.lower() for name in attribute_names}
+            ):
+                fail(
+                    f"Unsupported raw HTML in Help source {source_name}: "
+                    f"{raw.strip()[:80]}"
+                )
+            anchor_opens += 1
+            if raw.strip().endswith("/>"):
+                anchor_closes += 1
+            continue
+        if _ANCHOR_CLOSE_RE.fullmatch(raw.strip()):
+            anchor_closes += 1
+            continue
+        fail(
+            f"Unsupported raw HTML in Help source {source_name}: "
+            f"{raw.strip()[:80]} "
+            '(only explicit <a id="..."> anchors are allowed)'
+        )
+    if anchor_opens != anchor_closes:
+        fail(f"Unbalanced explicit anchor in Help source {source_name}")
+
+
+def _validate_link_destination(destination: str, source_name: str) -> None:
+    # Validate the destination a browser would navigate to: character
+    # references are already decoded by the HTML parser, and any remaining
+    # whitespace or control character makes the destination ambiguous.
+    if any(ord(character) <= 0x20 or ord(character) == 0x7F for character in destination):
+        fail(f"Unsupported Help link in {source_name}: {destination}")
+    if "\\" in destination:
+        fail(f"Unsupported Help link in {source_name}: {destination}")
+    if destination.startswith("#"):
+        return
+    if destination.startswith("/"):
+        # Absolute and protocol-relative destinations leave the offline
+        # bundle; bundled pages link with relative paths or fragments.
+        fail(f"Unsupported Help link in {source_name}: {destination}")
+    scheme_match = _SCHEME_RE.match(destination)
+    if scheme_match is not None:
+        if scheme_match.group(1).lower() not in _ALLOWED_LINK_SCHEMES:
+            fail(f"Unsupported Help link in {source_name}: {destination}")
+        return
+    # A plain relative path stays inside the bundle or repository docs.
+
+
+class _RenderedContentValidator(HTMLParser):
+    """Validate link destinations in rendered Help content.
+
+    Parsing the rendered HTML (instead of matching source text) means code
+    examples mentioning href="..." are not mistaken for links, while
+    Markdown links, reference links, and autolinks are all checked at
+    their actual destination.
+    """
+
+    def __init__(self, source_name: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self._source_name = source_name
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "img":
+            fail(
+                f"Unsupported image in Help source {self._source_name}: "
+                "the offline Help bundle contains no image resources"
+            )
+        for name, value in attrs:
+            if name in {"href", "src", "action", "formaction"} and value:
+                _validate_link_destination(value, self._source_name)
+
+
+def render_markdown(markdown_text: str, source_name: str = "Help source") -> str:
+    converter = markdown.Markdown(
         extensions=[
             "fenced_code",
             "tables",
             "sane_lists",
             TocExtension(slugify=slugify_unicode),
-        ],
+        ]
     )
+    rendered = converter.convert(markdown_text)
+    _validate_raw_html(converter.htmlStash.rawHtmlBlocks, source_name)
+    validator = _RenderedContentValidator(source_name)
+    validator.feed(rendered)
+    validator.close()
+    return rendered
 
 
 def rewrite_help_links(rendered_html: str) -> str:
@@ -112,19 +231,19 @@ def render_page(
     chrome: dict[str, str],
     content: str,
 ) -> str:
-    rendered = template.replace("{{HELP_LANG}}", escape_html_attribute(lang))
-    rendered = rendered.replace("{{HELP_TITLE}}", escape_html_text(title))
-    rendered = rendered.replace("{{HELP_TOC_LABEL}}", escape_html_text(chrome["toc_label"]))
-    rendered = rendered.replace(
-        "{{HELP_COPY_LABEL}}", escape_javascript_string(chrome["copy_label"])
-    )
-    rendered = rendered.replace(
-        "{{HELP_COPIED_LABEL}}", escape_javascript_string(chrome["copied_label"])
-    )
-    rendered = rendered.replace("{{HELP_CONTENT}}", content)
-    if "{{HELP_" in rendered:
-        fail("Unresolved Help template placeholder after rendering.")
-    return rendered
+    _validate_template_placeholders(template)
+    values = {
+        "{{HELP_LANG}}": escape_html_attribute(lang),
+        "{{HELP_TITLE}}": escape_html_text(title),
+        "{{HELP_TOC_LABEL}}": escape_html_text(chrome["toc_label"]),
+        "{{HELP_COPY_LABEL}}": escape_javascript_string(chrome["copy_label"]),
+        "{{HELP_COPIED_LABEL}}": escape_javascript_string(chrome["copied_label"]),
+        "{{HELP_CONTENT}}": content,
+    }
+    # Single-pass substitution: placeholder-shaped text inside the title
+    # or content is literal document text and must not be replaced or
+    # mistaken for an unresolved template placeholder.
+    return _PLACEHOLDER_RE.sub(lambda match: values[match.group(0)], template)
 
 
 def generate_help_bundle(output_dir: Path) -> None:
@@ -133,17 +252,24 @@ def generate_help_bundle(output_dir: Path) -> None:
     if not stylesheet_path.is_file():
         fail(f"Help stylesheet not found: {STYLESHEET_RELATIVE_PATH}")
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(stylesheet_path, output_dir / "help.css")
-
+    # Render and validate every page before writing anything, so a
+    # rejected source cannot leave a partial or non-compliant bundle in
+    # the output directory.
+    pages: dict[str, str] = {}
     for source_name, output_name, lang in HELP_SOURCES:
         source_path = REPO_ROOT / source_name
         if not source_path.is_file():
             fail(f"Help source not found: {source_name}")
         markdown_text = source_path.read_text(encoding="utf-8")
         title = extract_document_title(markdown_text, source_name)
-        content = rewrite_help_links(render_markdown(markdown_text))
-        page = render_page(template, lang=lang, title=title, chrome=HELP_CHROME[lang], content=content)
+        content = rewrite_help_links(render_markdown(markdown_text, source_name))
+        pages[output_name] = render_page(
+            template, lang=lang, title=title, chrome=HELP_CHROME[lang], content=content
+        )
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(stylesheet_path, output_dir / "help.css")
+    for output_name, page in pages.items():
         (output_dir / output_name).write_text(page, encoding="utf-8", newline="\n")
 
 

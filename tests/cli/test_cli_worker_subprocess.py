@@ -224,3 +224,190 @@ def test_simulator_worker_subprocess_control_plane(tmp_path: Path):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(timeout=5)
+
+
+def test_worker_fixed_port_in_use_reports_startup_failure(tmp_path: Path):
+    occupier = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    occupier.bind(("127.0.0.1", 0))
+    occupier.listen(1)
+    port = int(occupier.getsockname()[1])
+    csv_path = tmp_path / "samples.csv"
+    try:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "meters_tool_cli",
+                "start-trigger-record",
+                "--resource",
+                "SIM::34461A",
+                "--simulate",
+                "--trigger-mode",
+                "immediate",
+                "--max-samples",
+                "1",
+                "--status-format",
+                "jsonl",
+                "--sw-trigger-port",
+                str(port),
+                "--csv",
+                str(csv_path),
+            ],
+            cwd=REPO_ROOT,
+            env=subprocess_env(),
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=15,
+        )
+        # The process that already owned the port is unaffected.
+        occupier.settimeout(0.2)
+        with pytest.raises((TimeoutError, socket.timeout)):
+            occupier.accept()
+    finally:
+        occupier.close()
+
+    assert completed.returncode == 3, completed.stdout + completed.stderr
+    assert "Traceback" not in completed.stderr
+    events = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+    errors = [event for event in events if event["event"] == "error"]
+    summaries = [event for event in events if event["event"] == "summary"]
+    assert len(errors) == 1
+    assert len(summaries) == 1
+    assert errors[0]["schema_version"] == 3
+    assert errors[0]["run_id"] == summaries[0]["run_id"]
+    assert summaries[0]["ok"] is False
+    assert summaries[0]["exit_code"] == 3
+    assert not [event for event in events if event["event"] in {"ready", "sample"}]
+    assert not csv_path.exists()
+
+
+@pytest.mark.parametrize(
+    "extra_args",
+    [
+        ["--trigger-mode", "immediate", "--status-format", "jsonl"],
+        ["--trigger-mode", "immediate", "--streaming", "--json"],
+        [
+            "--trigger-mode",
+            "immediate-custom",
+            "--trigger-count-infinite",
+            "--sample-count",
+            "10",
+            "--allow-buffer-overflow-risk",
+            "--status-format",
+            "jsonl",
+        ],
+        ["--trigger-mode", "immediate", "--status-format", "text"],
+    ],
+)
+def test_worker_broken_stdout_pipe_stops_and_cleans_up(extra_args, tmp_path: Path):
+    csv_path = tmp_path / "samples.csv"
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "meters_tool_cli",
+            "start-trigger-record",
+            "--resource",
+            "SIM::34461A",
+            "--simulate",
+            "--measurement",
+            "voltage-dc",
+            "--sw-trigger-port",
+            "0",
+            "--csv",
+            str(csv_path),
+            *extra_args,
+        ],
+        cwd=REPO_ROOT,
+        env=subprocess_env(),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert process.stdout is not None
+    assert process.stderr is not None
+    ready_port = None
+    try:
+        if "--status-format" in extra_args and "text" in extra_args:
+            # Text mode has no ready event; give startup a moment, then
+            # close the pipe while acquisition is running.
+            time.sleep(1.0)
+            assert process.poll() is None
+        else:
+            ready = None
+            sample_seen = False
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline and not sample_seen:
+                line = process.stdout.readline()
+                if not line:
+                    break
+                payload = json.loads(line)
+                if payload.get("event") == "ready":
+                    ready = payload
+                elif payload.get("event") == "sample":
+                    sample_seen = True
+            assert ready is not None
+            assert sample_seen
+            ready_port = ready["port"]
+        process.stdout.close()
+        returncode = process.wait(timeout=15)
+        stderr = process.stderr.read()
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+    assert returncode == 3, stderr
+    assert "stdout output failed" in stderr
+    assert "Traceback" not in stderr
+    # CSV was closed cleanly and remains readable.
+    assert csv_path.exists()
+    assert csv_path.read_text(encoding="utf-8").strip()
+    if ready_port is not None:
+        # The HTTP control port is reusable after exit.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", ready_port))
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        [
+            "start-trigger-record",
+            "--resource",
+            "SIM::34461A",
+            "--simulate",
+            "--trigger-mode",
+            "immediate",
+            "--status-format",
+            "jsonl",
+            "--sw-trigger-port",
+            "0",
+            "--no-csv",
+        ],
+        ["list-resources", "--json", "--visa-library", "/nonexistent/libvisa.so"],
+    ],
+)
+def test_closed_stdout_before_start_exits_3_without_traceback(args):
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    process = subprocess.Popen(
+        [sys.executable, "-m", "meters_tool_cli", *args],
+        cwd=REPO_ROOT,
+        env=subprocess_env(),
+        stdout=write_fd,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    os.close(write_fd)
+    try:
+        stderr = process.stderr.read() if process.stderr else ""
+        returncode = process.wait(timeout=15)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+    assert returncode == 3, stderr
+    assert "Traceback" not in stderr

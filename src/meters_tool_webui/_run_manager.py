@@ -61,7 +61,7 @@ SSE_EVENT_NAME = "run-status"
 SSE_KEEPALIVE_INTERVAL_S = 5.0
 
 
-class RunStartRequest(BaseModel):
+class RunStartRequest(BaseModel, extra="forbid"):
     resource: str
     visa_library: Literal["", "@py"] | None = None
     instrument_model: Optional[str] = None

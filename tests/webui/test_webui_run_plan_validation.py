@@ -137,6 +137,49 @@ class WebUiRunPlanValidationTests(unittest.TestCase):
             response.json()["detail"],
         )
 
+    def test_plan_and_runs_reject_unknown_fields(self):
+        client, csv_path = make_api_client(self)
+        base = {
+            "resource": "SIM::34461A",
+            "instrument_model": "34461A",
+            "csv": str(csv_path),
+            "trigger_mode": "immediate",
+            "measurement": "voltage-dc",
+            "max_samples": 1,
+        }
+        # A misspelled simulate flag must be rejected, never silently
+        # treated as a live run.
+        for path, extra in (
+            ("/api/plan", {"unknown_field": 1}),
+            ("/api/runs", {"unknown_field": 1}),
+            ("/api/runs", {"simualte": True}),
+            ("/api/plan", {"simualte": True}),
+        ):
+            with self.subTest(path=path, extra=extra):
+                response = client.post(path, json={**base, **extra})
+                self.assertEqual(422, response.status_code)
+        self.assertFalse(csv_path.exists())
+
+    def test_runs_rejects_model_mode_camel_case_with_dedicated_message(self):
+        client, csv_path = make_api_client(self)
+        response = client.post(
+            "/api/runs",
+            json={
+                "resource": "SIM::34461A",
+                "csv": str(csv_path),
+                "simulate": True,
+                "modelMode": "auto",
+                "trigger_mode": "immediate",
+                "max_samples": 1,
+            },
+        )
+        self.assertEqual(422, response.status_code)
+        self.assertEqual(
+            "model_mode/modelMode is not supported; use instrument_model only",
+            response.json()["detail"],
+        )
+        self.assertFalse(csv_path.exists())
+
     def test_start_validation_uses_selected_34460a_profile(self):
         client, csv_path = make_api_client(self)
 

@@ -636,3 +636,44 @@ class CliStartOutputTests(CliCommandHarnessMixin, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CliEventEmitterBrokenPipeTests(unittest.TestCase):
+    def test_broken_pipe_marks_failure_suppresses_stdout_and_notifies_once(self):
+        from meters_tool_cli._runtime_output import CliEventEmitter
+
+        calls = []
+        callbacks = []
+
+        def broken_print(text, file=None):
+            calls.append((text, file))
+            if file is None:
+                raise BrokenPipeError(32, "Broken pipe")
+
+        emitter = CliEventEmitter(print_fn=broken_print, output_format="jsonl")
+        emitter.set_output_failure_callback(lambda: callbacks.append("stop"))
+        emitter.line("first")
+        emitter.line("second")
+        emitter.summary(1, 0)
+        self.assertTrue(emitter.output_failed)
+        self.assertIn("Broken pipe", emitter.output_failure_message)
+        self.assertEqual(["stop"], callbacks)
+        # Only the first stdout write was attempted; later writes are
+        # suppressed so cleanup cannot be interrupted by the dead pipe.
+        self.assertEqual(1, len([call for call in calls if call[1] is None]))
+
+    def test_text_mode_error_still_reaches_stderr_after_stdout_failure(self):
+        from meters_tool_cli._runtime_output import CliEventEmitter
+
+        stderr_lines = []
+
+        def broken_print(text, file=None):
+            if file is None:
+                raise BrokenPipeError(32, "Broken pipe")
+            stderr_lines.append(text)
+
+        emitter = CliEventEmitter(print_fn=broken_print, output_format="text")
+        emitter.line("status line")
+        emitter.error("diagnostic")
+        self.assertTrue(emitter.output_failed)
+        self.assertEqual(["diagnostic"], stderr_lines)

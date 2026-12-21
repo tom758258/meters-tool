@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal  # noqa: F401  # compatibility patch path
 import sys
 import webbrowser
@@ -474,12 +475,39 @@ def cmd_list_resources(
             print_fn(f"    filter live-only: {'yes' if actions['filter_live_only'] else 'no'}")
         return 0
 
+    try:
+        enumerated_resources = VisaInstrument.list_resources(
+            resource_manager_factory=resource_manager_factory,
+            visa_library=normalized_visa_library,
+        )
+    except Exception as exc:
+        # Resource Manager creation / VISA library loading failures are a
+        # runtime failure, not a crash: report one structured error object
+        # in JSON mode and keep a concise diagnostic on stderr in both
+        # modes (consumers read the failure reason from stderr).
+        detail = str(exc).strip()
+        message = f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+        if output_format == "json":
+            print_fn(
+                json.dumps(
+                    {
+                        "command": "list-resources",
+                        "event": "error",
+                        "exit_code": 3,
+                        "message": message,
+                        "schema_version": CLI_EVENT_SCHEMA_VERSION,
+                        "status": "error",
+                        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                    },
+                    sort_keys=True,
+                )
+            )
+        print(f"error: {message}", file=sys.stderr)
+        return 3
+
     resources = []
     text_rows = 0
-    for resource in VisaInstrument.list_resources(
-        resource_manager_factory=resource_manager_factory,
-        visa_library=normalized_visa_library,
-    ):
+    for resource in enumerated_resources:
         if not effective_verify:
             if output_format == "text":
                 print_fn(resource)
@@ -609,6 +637,17 @@ def cmd_read_errors(args: argparse.Namespace) -> int:
     return 0
 
 
+def _report_output_failure(emitter: CliEventEmitter, fatal_error: str | None = None) -> int:
+    message = emitter.output_failure_message or "stdout output failed"
+    if fatal_error and fatal_error not in message:
+        message = f"{message}; {fatal_error}"
+    try:
+        print(f"error: {message}", file=sys.stderr)
+    except BrokenPipeError:
+        pass
+    return 3
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     emitter = CliEventEmitter(print_fn=print, output_format=args.status_format)
     support_policy_mode = (
@@ -635,9 +674,13 @@ def cmd_start(args: argparse.Namespace) -> int:
         )
     except ValueError as exc:
         emitter.error(str(exc), rc=2)
+        if emitter.output_failed:
+            return _report_output_failure(emitter, str(exc))
         return 2
     except InstrumentError as exc:
         emitter.error(str(exc), rc=3)
+        if emitter.output_failed:
+            return _report_output_failure(emitter, str(exc))
         return 3
     runtime_run_id = None if request_model.dry_run else new_run_id()
     warnings = generate_buffer_overflow_warnings(
@@ -654,6 +697,8 @@ def cmd_start(args: argparse.Namespace) -> int:
     )
     if request_model.dry_run:
         _emit_start_plan(plan, emitter)
+        if emitter.output_failed:
+            return _report_output_failure(emitter)
         return 0
 
     event_sink = CliStartRunEventSink(emitter)
@@ -668,6 +713,9 @@ def cmd_start(args: argparse.Namespace) -> int:
             ))
         else:
             emitter.line(warning)
+    if emitter.output_failed:
+        # Startup output could not be delivered; do not start measurement.
+        return _report_output_failure(emitter)
 
     try:
         result = run_start_session(
@@ -675,20 +723,26 @@ def cmd_start(args: argparse.Namespace) -> int:
             trigger_mode,
             instrument_profile,
             event_sink,
-            CliStartRunControls(),
+            CliStartRunControls(emitter=emitter),
             run_id=runtime_run_id,
             support_policy_mode=support_policy_mode,
             **({"stream_state": stream_state} if stream_state is not None else {}),
         )
     except ValueError as exc:
         emitter.error(str(exc), rc=2, run_id=runtime_run_id, scope="request", fatal=False)
+        if emitter.output_failed:
+            return _report_output_failure(emitter, str(exc))
         return 2
     except InstrumentError as exc:
         emitter.error(str(exc), rc=3, run_id=runtime_run_id, scope="worker", fatal=True)
+        if emitter.output_failed:
+            return _report_output_failure(emitter, str(exc))
         return 3
+    if emitter.output_failed:
+        return _report_output_failure(emitter, result.fatal_error)
     return 0 if result.ok else 3
 
-def main(argv: list[str] | None = None) -> int:
+def _main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "capabilities":
@@ -740,6 +794,44 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "user-guide":
         return cmd_user_guide(args.lang)
     return 2
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        result = _main(argv)
+        # Flush here so a small buffered output to a closed pipe fails
+        # as a handled runtime error instead of an exit-code-120
+        # interpreter shutdown flush.
+        sys.stdout.flush()
+        return result
+    except SystemExit:
+        try:
+            sys.stdout.flush()
+        except BrokenPipeError as exc:
+            return _broken_pipe_exit(exc)
+        raise
+    except BrokenPipeError as exc:
+        return _broken_pipe_exit(exc)
+
+
+def _broken_pipe_exit(exc: BrokenPipeError) -> int:
+    # Last-resort guard for commands that print directly: a closed
+    # stdout pipe is a concise runtime failure, never a traceback,
+    # and the descriptor redirect prevents an exit-code-120 flush.
+    try:
+        devnull_fd = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull_fd, sys.stdout.fileno())
+        finally:
+            os.close(devnull_fd)
+    except (OSError, ValueError):
+        pass
+    try:
+        print(f"error: stdout output failed: {exc}", file=sys.stderr)
+    except BrokenPipeError:
+        pass
+    return 3
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

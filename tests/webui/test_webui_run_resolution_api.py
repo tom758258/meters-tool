@@ -555,7 +555,9 @@ class WebUiRunResolutionApiTests(unittest.TestCase):
                     "max_samples": 1,
                     "validation_allow_pending_live_support": True,
                 },
-                "start-trigger-record is pending for transport=tcpip, backend=system_visa",
+                # Not a WebUI request field: rejected as unknown before
+                # the runner, so it cannot unlock pending live support.
+                "validation_allow_pending_live_support",
             ),
         ]
 
@@ -571,7 +573,7 @@ class WebUiRunResolutionApiTests(unittest.TestCase):
                     response = client.post("/api/runs", json=payload)
 
                 self.assertEqual(422, response.status_code)
-                self.assertIn(expected, response.json()["detail"])
+                self.assertIn(expected, str(response.json()["detail"]))
                 runner.assert_not_called()
 
     def test_selected_model_does_not_unlock_against_detected_live_model(self):

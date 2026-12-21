@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import threading
 import time
 from typing import Any, Callable
@@ -43,7 +43,7 @@ class StartRunnerDependencies:
     sleep: Callable[[float], None] = field(default_factory=lambda: time.sleep)
 
 
-def run_start_session(
+def _run_start_session(
     request: StartRequest,
     trigger_mode: str,
     profile: InstrumentProfile,
@@ -135,6 +135,18 @@ def run_start_session(
     stop_controller = StopController(engine.stop)
     runtime_fatal_error: str | None = None
 
+    def output_failed() -> bool:
+        return bool(getattr(event_sink, "output_failed", False))
+
+    def note_output_failure() -> bool:
+        nonlocal runtime_fatal_error
+        if not output_failed():
+            return False
+        if runtime_fatal_error is None and not engine.fatal_error:
+            message = getattr(event_sink, "output_failure_message", None)
+            runtime_fatal_error = message or "stdout output failed"
+        return True
+
     def emit_message(message: str) -> None:
         event_sink.emit(StartRunEvent.message_event(active_run_id, message))
 
@@ -151,7 +163,7 @@ def run_start_session(
         return fields if isinstance(fields, dict) else {}
 
     def engine_ok() -> bool:
-        if engine.fatal_error or runtime_fatal_error:
+        if engine.fatal_error or runtime_fatal_error or output_failed():
             return False
         value = getattr(engine, "ok", None)
         if value is None:
@@ -159,6 +171,7 @@ def run_start_session(
         return bool(value)
 
     def emit_summary() -> None:
+        note_output_failure()
         fields = engine_result_fields()
         fields["ok"] = engine_ok()
         event_sink.emit(
@@ -182,6 +195,7 @@ def run_start_session(
         control: StartControlPlaneHandle | None,
         fatal_error: str | None = None,
     ) -> StartRunResult:
+        note_output_failure()
         return StartRunResult(
             run_id=active_run_id,
             ok=ok,
@@ -209,11 +223,23 @@ def run_start_session(
             "fatal_error": engine.fatal_error or runtime_fatal_error,
         }
 
+    def output_error_result(
+        control: StartControlPlaneHandle | None,
+    ) -> StartRunResult:
+        note_output_failure()
+        emit_error(f"error: {runtime_fatal_error}", code="output_failed")
+        emit_summary()
+        return result(ok=False, reason="output_error", control=control)
+
     worker: threading.Thread | None = None
     connected = False
     control_handle: StartControlPlaneHandle | None = None
     active_controls.install(stop_controller)
     try:
+        if note_output_failure():
+            # Output already failed before startup; do not connect or
+            # start measurement.
+            return output_error_result(control_handle)
         try:
             instrument.connect()
             connected = True
@@ -226,15 +252,33 @@ def run_start_session(
                 fatal_error=str(exc),
             )
         active_controls.after_connect(event_sink, active_run_id)
-        control_handle = active_control_plane.start(
-            router=router,
-            port=request.sw_trigger_port,
-            min_interval_ms=request.sw_min_interval_ms,
-            queue_max=request.sw_queue_max,
-            stop_cb=stop_controller.request_http_stop,
-            status_provider=worker_status,
-            run_id=active_run_id,
-        )
+        if note_output_failure():
+            return output_error_result(control_handle)
+        try:
+            control_handle = active_control_plane.start(
+                router=router,
+                port=request.sw_trigger_port,
+                min_interval_ms=request.sw_min_interval_ms,
+                queue_max=request.sw_queue_max,
+                stop_cb=stop_controller.request_http_stop,
+                status_provider=worker_status,
+                run_id=active_run_id,
+            )
+        except OSError as exc:
+            # A fixed control port that cannot be bound (for example it is
+            # already in use) is a startup failure: report error + failed
+            # summary with the same run_id, never emit ready/active/ended,
+            # do not start measurement, and let the finally block clean up
+            # the connected instrument. The requested port is not changed.
+            runtime_fatal_error = (
+                "failed to start software trigger server on port "
+                f"{request.sw_trigger_port}: {exc}"
+            )
+            emit_error(f"error: {runtime_fatal_error}", code="startup_failed")
+            emit_summary()
+            return result(
+                ok=False, reason="startup_error", control=control_handle
+            )
         if control_handle.active:
             emit_message(f"command endpoint: {control_handle.command_url}")
             emit_message(f"software stop endpoint: {control_handle.stop_url}")
@@ -244,6 +288,10 @@ def run_start_session(
                 active_run_id, control_handle,
                 **(stream_state.ready_fields() if stream_state is not None else {}),
             ))
+        if note_output_failure():
+            # Ready (or a startup message) could not be delivered; do not
+            # start the measurement worker.
+            return output_error_result(control_handle)
 
         def run_worker() -> None:
             nonlocal runtime_fatal_error
@@ -264,13 +312,18 @@ def run_start_session(
         try:
             while worker.is_alive() and not stop_controller.stop:
                 drain_stop_messages()
+                if note_output_failure():
+                    stop_controller.request_output_stop()
+                    break
                 if active_controls.poll_stop_requested():
                     stop_controller.request_signal_stop()
                     drain_stop_messages()
                     break
                 deps.sleep(0.2)
             drain_stop_messages()
-            if not worker.is_alive() and not stop_controller.stop:
+            if note_output_failure():
+                stop_controller.request_output_stop()
+            elif not worker.is_alive() and not stop_controller.stop:
                 if engine.fatal_error or runtime_fatal_error:
                     emit_error(f"error: {engine.fatal_error or runtime_fatal_error}")
                 else:
@@ -295,7 +348,13 @@ def run_start_session(
                 worker.join()
         if stream_state is not None and stream_state.end():
             emit_status("stream ended")
+        fatal_before_summary = engine.fatal_error or runtime_fatal_error
         emit_summary()
+        if note_output_failure() and not fatal_before_summary:
+            # Output failed during the run, the stream-ended status, or
+            # the summary itself; the run is not a success even though
+            # cleanup completed.
+            return result(ok=False, reason="output_error", control=control_handle)
         if engine.fatal_error or runtime_fatal_error:
             return result(ok=False, reason="fatal_error", control=control_handle)
         if not engine_ok():
@@ -325,3 +384,42 @@ def run_start_session(
             control_handle.stop()
         emit_message("software trigger server stopped")
         active_controls.uninstall()
+
+
+def run_start_session(
+    request: StartRequest,
+    trigger_mode: str,
+    profile: InstrumentProfile,
+    event_sink: StartRunEventSink,
+    controls: StartRunControls | None,
+    control_plane: StartControlPlane | None = None,
+    run_id: str | None = None,
+    dependencies: StartRunnerDependencies | None = None,
+    *,
+    support_policy_mode: str = SUPPORT_POLICY_MODE_PRODUCT,
+    stream_state: RunBoundStreamState | None = None,
+) -> StartRunResult:
+    result = _run_start_session(
+        request,
+        trigger_mode,
+        profile,
+        event_sink,
+        controls,
+        control_plane=control_plane,
+        run_id=run_id,
+        dependencies=dependencies,
+        support_policy_mode=support_policy_mode,
+        stream_state=stream_state,
+    )
+    if result.ok and bool(getattr(event_sink, "output_failed", False)):
+        # Output failed after the summary was emitted, during final
+        # cleanup messages. Cleanup has completed; the run still must
+        # not be reported as a success.
+        message = getattr(event_sink, "output_failure_message", None)
+        return replace(
+            result,
+            ok=False,
+            reason="output_error",
+            fatal_error=message or "stdout output failed",
+        )
+    return result

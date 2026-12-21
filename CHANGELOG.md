@@ -28,6 +28,11 @@
 
 ### Fixed
 
+- Fixes structured error reporting when VISA resource enumeration fails,
+  Worker startup failure reporting when the fixed control port is already
+  in use, rejection of unknown WebUI run request fields, offline Help
+  generation safeguards, and clean acquisition shutdown when the stdout
+  pipe closes.
 - Fixes WebUI support gating, completed-run status, CSV folder selection,
   launcher port selection, and Traditional Chinese runtime translations;
   improves live rendering and preserves sample selection during locale changes.

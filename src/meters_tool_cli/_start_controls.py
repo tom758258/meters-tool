@@ -118,9 +118,11 @@ class CliStartRunControls:
         self,
         console_handler_factory=WindowsConsoleStopHandler,  # noqa: ANN001
         keyboard_poller_factory=WindowsKeyboardStopPoller,  # noqa: ANN001
+        emitter=None,  # noqa: ANN001
     ) -> None:
         self._console_handler_factory = console_handler_factory
         self._keyboard_poller_factory = keyboard_poller_factory
+        self._emitter = emitter
         self._stop_controller: StopController | None = None
         self._previous_signal_handlers = []
         self._windows_console_stop_handler = None
@@ -128,6 +130,10 @@ class CliStartRunControls:
 
     def install(self, stop_controller: StopController) -> None:
         self._stop_controller = stop_controller
+        if self._emitter is not None:
+            self._emitter.set_output_failure_callback(
+                stop_controller.request_output_stop
+            )
 
         def handle_stop_signal(signum, frame):  # noqa: ARG001
             stop_controller.request_signal_stop()
@@ -168,6 +174,8 @@ class CliStartRunControls:
         return bool(self._keyboard_stop_poller.poll_stop_requested())
 
     def uninstall(self) -> None:
+        if self._emitter is not None:
+            self._emitter.set_output_failure_callback(None)
         if self._windows_console_stop_handler is not None:
             self._windows_console_stop_handler.uninstall()
         for sig, previous_handler in self._previous_signal_handlers:

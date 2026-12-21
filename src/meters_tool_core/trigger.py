@@ -256,8 +256,16 @@ class SoftwareTriggerAdapter:
         )
         self._server.adapter = self
         self._port = int(self._server.server_address[1])
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
-        self._thread.start()
+        try:
+            self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+            self._thread.start()
+        except Exception:
+            # Do not leak the bound socket when the serving thread cannot
+            # start; shutdown() would block because serve_forever never ran.
+            self._thread = None
+            self._server.server_close()
+            self._server = None
+            raise
         return self._host, self._port
 
     def _handle_command(self, payload: str) -> tuple[int, dict[str, object]]:

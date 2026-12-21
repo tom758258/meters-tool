@@ -65,6 +65,26 @@ WebUI runtime Help in `src/meters_tool_webui/static/help/` owns:
 Desktop reuses WebUI Help and has no separate Help content set. Do not
 recreate the removed legacy documentation HTML mirrors.
 
+## Authoring Rules
+
+The generator rejects a source instead of emitting a non-compliant page:
+
+- Raw HTML is not allowed, except an explicit anchor carrying only `id`
+  and/or `name` attributes (for example
+  `<a id="section" name="section"></a>`). HTML shown inside code spans or
+  fenced code blocks is example text and remains allowed.
+- Link destinations must be a fragment, a relative path, or an
+  `http://` / `https://` URL. Other schemes (such as `javascript:` or
+  `data:`), absolute paths, and protocol-relative destinations are
+  rejected. Images are rejected because the offline bundle contains no
+  image resources.
+- The template must contain each required `{{HELP_...}}` placeholder
+  exactly once. Placeholder-shaped text in a document title or body is
+  literal text and is not substituted.
+
+Generation renders and validates all six pages before writing the bundle,
+so a rejected source leaves the previous output untouched.
+
 Validate the generated bundle and tracked runtime synchronization by running:
 
 ```bash
