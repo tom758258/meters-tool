@@ -482,12 +482,13 @@ class CliStartOutputTests(CliCommandHarnessMixin, unittest.TestCase):
         events = self._parse_jsonl_events(output)
         errors = [event for event in events if event["event"] == "error"]
         self.assertTrue(errors)
-        self.assertIn("simulated read failure", errors[-1]["message"])
+        self.assertIn("capture failure: RuntimeError", errors[-1]["message"])
+        self.assertNotIn("simulated read failure", errors[-1]["message"])
         summary = [event for event in events if event["event"] == "summary"][-1]
         self.assertEqual(0, summary["captured"])
         self.assertEqual(1, summary["errors"])
         self.assertIs(False, summary["ok"])
-        self.assertIn("simulated read failure", summary["fatal_error"]["details"]["domain_error"])
+        self.assertNotIn("simulated read failure", summary["fatal_error"]["details"]["domain_error"])
 
     def test_start_simulate_jsonl_emits_error_on_malformed_buffered_read(self):
         parser = build_parser()
@@ -524,7 +525,8 @@ class CliStartOutputTests(CliCommandHarnessMixin, unittest.TestCase):
         errors = [event for event in events if event["event"] == "error"]
         self.assertTrue(errors)
         self.assertIn("buffered capture failure", errors[-1]["message"])
-        self.assertIn("Expected 2 buffered readings, got 1", errors[-1]["message"])
+        self.assertIn("buffered capture failure: RuntimeError", errors[-1]["message"])
+        self.assertNotIn("Expected 2 buffered readings", errors[-1]["message"])
         summary = [event for event in events if event["event"] == "summary"][-1]
         self.assertEqual(0, summary["captured"])
         self.assertEqual(1, summary["errors"])

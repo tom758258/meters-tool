@@ -214,7 +214,13 @@ class TriggerAcquisitionEngine:
         base_exceptions: list[BaseException] = []
         for step, action in steps:
             try:
-                action()
+                result = action()
+                if result is False:
+                    # A step that reports failure by return value
+                    # (measurement abort returning False) is a
+                    # cleanup failure exactly like a raised error:
+                    # the instrument may still be armed.
+                    failures.append(f"{step} failed: returned False")
             except Exception as exc:  # noqa: BLE001 - cleanup must finish
                 failures.append(f"{step} failed: {type(exc).__name__}")
             except BaseException as exc:
@@ -259,7 +265,7 @@ class TriggerAcquisitionEngine:
             ready = self._measurement.waiting_for_trigger(self._instrument)
         except Exception as exc:
             raise _StreamObservationError(
-                f"stream readiness observation failed: {type(exc).__name__}: {exc}"
+                f"stream readiness observation failed: {type(exc).__name__}"
             ) from exc
         finally:
             self._last_active_observation = time.monotonic()
@@ -299,8 +305,11 @@ class TriggerAcquisitionEngine:
                 err_text = self._instrument.poll_system_error()
             except Exception:
                 err_text = "unknown"
+        # Type only: a VISA error message can contain the resource
+        # string. The SCPI error queue text is instrument state,
+        # not connection identity, and stays.
         self._fatal_error = (
-            f"{status_prefix} failure: {type(exc).__name__}: {exc}; "
+            f"{status_prefix} failure: {type(exc).__name__}; "
             f"scpi_error={err_text}"
         )
         self._emit(f"{status_prefix} error count={self._stats.errors} scpi_error={err_text}")
@@ -470,7 +479,7 @@ class TriggerAcquisitionEngine:
                             self._emit(
                                 "hardware trigger wait error "
                                 f"count={self._stats.errors} "
-                                f"type={type(exc).__name__}: {exc}"
+                                f"type={type(exc).__name__}"
                             )
                         continue
                 if ev is None:
@@ -558,7 +567,7 @@ class TriggerAcquisitionEngine:
         self._stats.errors += 1
         self._emit(
             "overflow monitoring failed "
-            f"type={type(exc).__name__}: {exc}"
+            f"type={type(exc).__name__}"
         )
         self.stop("overflow_monitor_failed")
 
@@ -600,11 +609,11 @@ class TriggerAcquisitionEngine:
                 return False
             self._stats.errors += 1
             self._fatal_error = (
-                f"completion verification failure: {type(exc).__name__}: {exc}"
+                f"completion verification failure: {type(exc).__name__}"
             )
             self._emit(
                 "completion verification failed "
-                f"type={type(exc).__name__}: {exc}"
+                f"type={type(exc).__name__}"
             )
             self.stop("fatal_error")
             return False
@@ -615,11 +624,11 @@ class TriggerAcquisitionEngine:
         except Exception as exc:
             self._stats.errors += 1
             self._fatal_error = (
-                f"completion verification failure: {type(exc).__name__}: {exc}"
+                f"completion verification failure: {type(exc).__name__}"
             )
             self._emit(
                 "completion verification failed "
-                f"type={type(exc).__name__}: {exc}"
+                f"type={type(exc).__name__}"
             )
             self.stop("fatal_error")
             return False
@@ -631,11 +640,11 @@ class TriggerAcquisitionEngine:
         except Exception as exc:
             self._stats.errors += 1
             self._fatal_error = (
-                f"completion verification failure: {type(exc).__name__}: {exc}"
+                f"completion verification failure: {type(exc).__name__}"
             )
             self._emit(
                 "completion verification failed "
-                f"type={type(exc).__name__}: {exc}"
+                f"type={type(exc).__name__}"
             )
             self.stop("fatal_error")
             return False
@@ -1017,7 +1026,7 @@ class TriggerAcquisitionEngine:
                 if final:
                     self._emit(
                         "final drain failed "
-                        f"type={type(exc).__name__}: {exc}"
+                        f"type={type(exc).__name__}"
                     )
                     return False
                 if not self._running:

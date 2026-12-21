@@ -346,7 +346,9 @@ class CoreRunnerTests(unittest.TestCase):
         self.assertFalse(result.ok)
         summary = sink.by_type("summary")[0]
         self.assertFalse(summary.fields["ok"])
-        self.assertEqual("configure failed", summary.fatal_error)
+        self.assertEqual(
+            "measurement worker failed: RuntimeError", summary.fatal_error
+        )
 
     def _dependencies(
         self,
@@ -488,7 +490,7 @@ class CoreRunnerTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual("connect_error", result.reason)
         self.assertEqual(
-            ["error: unsupported instrument identity"],
+            ["error: connection failed: InstrumentError"],
             [event.message for event in sink.by_type("error")],
         )
         self.assertNotIn("release_to_local", operations)
@@ -539,7 +541,8 @@ class CoreRunnerTests(unittest.TestCase):
                 self.assertEqual(errors[0].run_id, summaries[0].run_id)
                 self.assertEqual("startup_failed", errors[0].fields["code"])
                 self.assertFalse(summaries[0].fields["ok"])
-                self.assertIn("Address already in use", summaries[0].fatal_error)
+                self.assertIn("OSError", summaries[0].fatal_error)
+                self.assertNotIn("Address already in use", summaries[0].fatal_error)
                 self.assertNotIn("engine_run:immediate:neg", operations)
                 cleanup_order = [
                     "release_to_local",
@@ -856,7 +859,13 @@ class CoreRunnerTests(unittest.TestCase):
                 self.assertTrue(sink.by_type("summary")[0].fields["ok"])
                 self.assertFalse(result.ok)
                 self.assertEqual("control_plane_error", result.reason)
-                self.assertIn("injected", result.fatal_error)
+                if mode == "death_on_stop":
+                    self.assertIn("injected", result.fatal_error)
+                else:
+                    # Stop diagnostics record the exception type
+                    # only, never its message.
+                    self.assertIn("RuntimeError", result.fatal_error)
+                    self.assertNotIn("injected stop failure", result.fatal_error)
                 messages = [event.message for event in sink.by_type("message")]
                 self.assertTrue(
                     any("software trigger server failed:" in m for m in messages)
@@ -997,6 +1006,173 @@ class CoreRunnerTests(unittest.TestCase):
             "controls uninstall",
         ):
             self.assertIn(step, result.fatal_error)
+        self._assert_cleanup_order(operations)
+
+    def _return_value_cleanup_dependencies(
+        self, operations, release_results, cleanup_result, **kwargs
+    ):  # noqa: ANN001, ANN003
+        deps = self._dependencies(operations, **kwargs)
+        results = list(release_results)
+
+        class ReturnValueInstrument(RecordingInstrument):
+            def release_to_local(self) -> str:
+                operations.append("release_to_local")
+                return results.pop(0) if results else "release:ok"
+
+            def cleanup_release_to_local(self) -> str:
+                operations.append("cleanup_release_to_local")
+                return cleanup_result
+
+        return replace(
+            deps,
+            instrument_backend_factory=lambda *_a, **_k: ReturnValueInstrument(
+                operations
+            ),
+            sleep=lambda _seconds: None,
+        )
+
+    def test_return_value_cleanup_failures_override_success(self):
+        # Release steps report failure by status string instead of
+        # raising; that evidence must override success exactly
+        # like a raised cleanup error, with every step still run.
+        failed_release = (
+            "visa_clear:ok, *CLS:ok, ABOR:ok, "
+            "SYST:LOC:failed:VisaIOError, control_ren(0):ok"
+        )
+        cases = {
+            "release_and_cleanup_failed": (
+                [failed_release, failed_release],
+                "cleanup_open_or_release:failed:VisaIOError",
+                ("release_to_local retry failed: SYST:LOC:failed:VisaIOError",
+                 "cleanup_release_to_local failed: "
+                 "cleanup_open_or_release:failed:VisaIOError"),
+            ),
+            "abort_token_failed": (
+                ["visa_clear:ok, ABOR:failed:VisaIOError, SYST:LOC:ok"],
+                "cleanup:ok",
+                ("release_to_local failed: ABOR:failed:VisaIOError",),
+            ),
+            "clear_token_failed": (
+                ["visa_clear:failed:VisaIOError, SYST:LOC:ok"],
+                "cleanup:ok",
+                ("release_to_local failed: visa_clear:failed:VisaIOError",),
+            ),
+            "cleanup_close_failed": (
+                ["release:ok"],
+                "cleanup_open:ok, SYST:LOC:ok, "
+                "cleanup_close:failed:VisaIOError, cleanup_rm_close:ok",
+                ("cleanup_release_to_local failed: "
+                 "cleanup_close:failed:VisaIOError",),
+            ),
+            "not_connected": (
+                ["not_connected"],
+                "cleanup:ok",
+                ("release_to_local failed: not_connected",),
+            ),
+            "pyvisa_unavailable": (
+                ["release:ok"],
+                "pyvisa_unavailable",
+                ("cleanup_release_to_local failed: pyvisa_unavailable",),
+            ),
+        }
+        for name, (release_results, cleanup_result, expected) in cases.items():
+            with self.subTest(case=name):
+                operations: list[str] = []
+                sink = RecordingEventSink()
+                deps = self._return_value_cleanup_dependencies(
+                    operations, release_results, cleanup_result
+                )
+                result = run_start_session(
+                    make_start_request(csv_enabled=False),
+                    "immediate",
+                    get_default_instrument_profile(),
+                    sink,
+                    RecordingControls(operations),
+                    run_id="run-123",
+                    dependencies=deps,
+                )
+                self.assertTrue(sink.by_type("summary")[0].fields["ok"])
+                self.assertFalse(result.ok)
+                self.assertEqual("cleanup_error", result.reason)
+                for fragment in expected:
+                    self.assertIn(fragment, result.fatal_error)
+                messages = [e.message for e in sink.by_type("message")]
+                self.assertTrue(
+                    any(m.startswith("cleanup failed:") for m in messages)
+                )
+                self._assert_cleanup_order(operations)
+
+    def test_return_value_cleanup_success_spellings_do_not_fail(self):
+        # A retry that succeeds supersedes the transient failure;
+        # control_ren failures with SYST:LOC ok are the known LAN
+        # spelling and must not be misread as cleanup failure.
+        lan_release = (
+            "visa_clear:ok, *CLS:ok, ABOR:ok, SYST:LOC:ok, "
+            "control_ren(6):failed:VisaIOError, "
+            "control_ren(0):failed:VisaIOError"
+        )
+        cases = {
+            "retry_succeeds": (
+                ["SYST:LOC:failed:VisaIOError", "SYST:LOC:ok"],
+                "cleanup:ok",
+            ),
+            "lan_control_ren": (
+                [lan_release],
+                f"cleanup_open:ok, {lan_release}, "
+                "cleanup_close:ok, cleanup_rm_close:ok",
+            ),
+            "simulated": (
+                ["simulated_release_to_local"],
+                "simulated_cleanup_release_to_local",
+            ),
+            "dry_run": (
+                ["dry_run_release_to_local"],
+                "dry_run_cleanup_release_to_local",
+            ),
+        }
+        for name, (release_results, cleanup_result) in cases.items():
+            with self.subTest(case=name):
+                operations: list[str] = []
+                sink = RecordingEventSink()
+                deps = self._return_value_cleanup_dependencies(
+                    operations, release_results, cleanup_result
+                )
+                result = run_start_session(
+                    make_start_request(csv_enabled=False),
+                    "immediate",
+                    get_default_instrument_profile(),
+                    sink,
+                    RecordingControls(operations),
+                    run_id="run-123",
+                    dependencies=deps,
+                )
+                self.assertTrue(result.ok, result.fatal_error)
+                self.assertEqual("completed", result.reason)
+
+    def test_return_value_cleanup_failure_keeps_existing_fatal(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._return_value_cleanup_dependencies(
+            operations,
+            ["SYST:LOC:failed:VisaIOError", "SYST:LOC:failed:VisaIOError"],
+            "cleanup:ok",
+            fatal_error="capture failure: VisaIOError",
+        )
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("capture failure: VisaIOError", result.fatal_error)
+        messages = [e.message for e in sink.by_type("message")]
+        self.assertTrue(
+            any("cleanup failed: release_to_local retry" in m for m in messages)
+        )
         self._assert_cleanup_order(operations)
 
     def test_final_cleanup_base_exception_propagates_after_cleanup(self):

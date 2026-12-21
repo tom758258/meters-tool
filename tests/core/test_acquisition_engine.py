@@ -142,6 +142,43 @@ class AcquisitionEngineTests(unittest.TestCase):
                 self.assertEqual(1, len(storage.samples))
                 self.assertNotEqual("no_loss_detected", engine.stats.data_integrity)
 
+    def test_non_custom_abort_returning_false_is_cleanup_failure(self):
+        # Abort reporting failure by return value (no exception)
+        # must not report success: the instrument may still be
+        # armed. CSV close and the stopped status still run.
+        statuses: list[str] = []
+        closed: list[bool] = []
+
+        class TrackingStorage(CapturingStorage):
+            def close(self) -> None:
+                closed.append(True)
+
+        router = TriggerRouter()
+        engine = make_acquisition_engine(
+            instrument=RecordingInstrument(),
+            measurement=FakeMeasurement(),
+            storage=TrackingStorage(),
+            router=router,
+            status_cb=statuses.append,
+        )
+        with patch.object(
+            RecordingInstrument, "abort_measurement", return_value=False
+        ):
+            worker = threading.Thread(
+                target=lambda: engine.run(trigger_mode="software")
+            )
+            worker.start()
+            router.publish(
+                TriggerEvent.new(TriggerSource.SOFTWARE, {"control": "stop"})
+            )
+            worker.join(timeout=2)
+
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(engine.ok)
+        self.assertIn("measurement abort failed: returned False", engine.fatal_error)
+        self.assertEqual([True], closed)
+        self.assertIn("recording stopped", statuses)
+
     def test_finalization_budget_covers_abort_status_and_drain_without_changing_visa_timeout(self):
         for slow_command, latched, expected_commands in (
             ("ABOR", False, ["ABOR"]),
@@ -804,7 +841,7 @@ class AcquisitionEngineTests(unittest.TestCase):
         self.assertIsNone(engine.fatal_error)
         self.assertTrue(
             any(
-                "hardware trigger wait error count=1 type=RuntimeError: stb failed" in s
+                "hardware trigger wait error count=1 type=RuntimeError" in s
                 for s in statuses
             )
         )

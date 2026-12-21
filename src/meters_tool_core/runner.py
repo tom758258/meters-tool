@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+import re
 import sys
 import threading
 import time
@@ -200,7 +201,12 @@ def _run_start_session(
 
     def cleanup_step(step: str, action: Callable[[], Any]) -> Any:
         try:
-            return action()
+            result = action()
+            if result is False:
+                failure = f"{step} failed: returned False"
+                cleanup_failures.append(failure)
+                emit_cleanup_message(f"cleanup failed: {failure}")
+            return result
         except Exception as exc:  # noqa: BLE001 - cleanup must finish
             failure = f"{step} failed: {type(exc).__name__}"
             cleanup_failures.append(failure)
@@ -212,6 +218,48 @@ def _run_start_session(
             cleanup_base_exceptions.append(exc)
             emit_cleanup_message(f"cleanup failed: {failure}")
             return None
+
+    def record_cleanup_failures(failures: list[str]) -> None:
+        for failure in failures:
+            cleanup_failures.append(failure)
+            emit_cleanup_message(f"cleanup failed: {failure}")
+
+    def release_result_failures(step: str, result: Any) -> list[str]:
+        """Failure signals in a release status string.
+
+        Release steps report per-command outcomes as
+        ``name:ok`` / ``name:failed:<ExceptionType>`` tokens instead
+        of raising. A failed token is a cleanup failure exactly
+        like a raised error: the instrument may still be remote or
+        armed. Two signals are not failures: ``control_ren``
+        outcomes (supplementary REN release; ``SYST:LOC`` is the
+        release itself, and LAN paths are known to report
+        control_ren failures while local state is reached) and
+        success spellings such as ``simulated_*`` / ``dry_run_*`` /
+        ``release:ok``. Only the token name and a type-shaped
+        suffix are recorded, never arbitrary backend text.
+        """
+        if not isinstance(result, str):
+            return []
+        if result in ("not_connected", "pyvisa_unavailable"):
+            return [f"{step} failed: {result}"]
+        failures: list[str] = []
+        for token in result.split(", "):
+            match = re.fullmatch(
+                r"([A-Za-z0-9_*():]+):failed(?::([A-Za-z0-9_.]+))?", token
+            )
+            if match is None:
+                if ":failed" in token and not token.startswith("control_ren"):
+                    name = token.split(":failed", 1)[0]
+                    if re.fullmatch(r"[A-Za-z0-9_*():]+", name):
+                        failures.append(f"{step} failed: {name}")
+                continue
+            name, exc_type = match.groups()
+            if name.startswith("control_ren"):
+                continue
+            suffix = f":{exc_type}" if exc_type else ""
+            failures.append(f"{step} failed: {name}:failed{suffix}")
+        return failures
 
     def engine_result_fields() -> dict[str, object]:
         provider = getattr(engine, "result_fields", None)
@@ -300,7 +348,9 @@ def _run_start_session(
             # like the other startup failures instead of a traceback,
             # and let the finally block uninstall whatever was
             # partially installed.
-            runtime_fatal_error = f"failed to install stop controls: {exc}"
+            runtime_fatal_error = (
+                f"failed to install stop controls: {type(exc).__name__}"
+            )
             emit_error(f"error: {runtime_fatal_error}", code="startup_failed")
             emit_summary()
             return result(
@@ -314,17 +364,22 @@ def _run_start_session(
             instrument.connect()
             connected = True
         except InstrumentError as exc:
-            emit_error(f"error: {exc}", code="connection_failed")
+            # Type only: a VISA connection error message can
+            # contain the resource string.
+            fatal = f"connection failed: {type(exc).__name__}"
+            emit_error(f"error: {fatal}", code="connection_failed")
             return result(
                 ok=False,
                 reason="connect_error",
                 control=control_handle,
-                fatal_error=str(exc),
+                fatal_error=fatal,
             )
         try:
             active_controls.after_connect(event_sink, active_run_id)
         except Exception as exc:
-            runtime_fatal_error = f"failed to install stop controls: {exc}"
+            runtime_fatal_error = (
+                f"failed to install stop controls: {type(exc).__name__}"
+            )
             emit_error(f"error: {runtime_fatal_error}", code="startup_failed")
             emit_summary()
             return result(
@@ -352,7 +407,7 @@ def _run_start_session(
             # requested port is not changed.
             runtime_fatal_error = (
                 "failed to start software trigger server on port "
-                f"{request.sw_trigger_port}: {exc}"
+                f"{request.sw_trigger_port}: {type(exc).__name__}"
             )
             emit_error(f"error: {runtime_fatal_error}", code="startup_failed")
             emit_summary()
@@ -393,7 +448,9 @@ def _run_start_session(
                     hardware_trigger_slope=request.hw_trigger_slope,
                 )
             except Exception as exc:
-                runtime_fatal_error = str(exc)
+                runtime_fatal_error = (
+                    f"measurement worker failed: {type(exc).__name__}"
+                )
 
         try:
             worker = deps.thread_factory(
@@ -408,7 +465,9 @@ def _run_start_session(
             # summary instead of a traceback, and the finally block
             # stops the control plane and cleans up the instrument.
             worker = None
-            runtime_fatal_error = f"failed to start measurement worker: {exc}"
+            runtime_fatal_error = (
+                f"failed to start measurement worker: {type(exc).__name__}"
+            )
             emit_error(f"error: {runtime_fatal_error}", code="startup_failed")
             emit_summary()
             return result(
@@ -532,6 +591,9 @@ def _run_start_session(
                 if rel is not None:
                     emit_cleanup_message(f"release_to_local: {rel}")
                     # Retry once on transient session instability.
+                    # Only the final attempt's outcome is evidence:
+                    # a retry that succeeds supersedes the transient
+                    # failure that triggered it.
                     if isinstance(rel, str) and "SYST:LOC:failed" in rel:
                         cleanup_step(
                             "release_to_local retry delay",
@@ -545,6 +607,15 @@ def _run_start_session(
                             emit_cleanup_message(
                                 f"release_to_local retry: {rel2}"
                             )
+                            record_cleanup_failures(
+                                release_result_failures(
+                                    "release_to_local retry", rel2
+                                )
+                            )
+                    else:
+                        record_cleanup_failures(
+                            release_result_failures("release_to_local", rel)
+                        )
                 cleanup_step("instrument close", instrument.close)
                 cleanup_rel = cleanup_step(
                     "cleanup_release_to_local",
@@ -554,12 +625,17 @@ def _run_start_session(
                     emit_cleanup_message(
                         f"cleanup_release_to_local: {cleanup_rel}"
                     )
+                    record_cleanup_failures(
+                        release_result_failures(
+                            "cleanup_release_to_local", cleanup_rel
+                        )
+                    )
             emit_cleanup_message("stopping software trigger server")
             if control_handle is not None:
                 try:
                     control_handle.stop()
                 except Exception as exc:  # noqa: BLE001 - cleanup must finish
-                    failure_message = str(exc) or type(exc).__name__
+                    failure_message = type(exc).__name__
                     cleanup_step(
                         "software trigger server failure record",
                         lambda: control_handle.record_failure(failure_message),

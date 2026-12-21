@@ -161,7 +161,7 @@ class SoftwareTriggerAdapterTests(unittest.TestCase):
 
     def test_status_provider_exception_returns_structured_http_500(self):
         def failing_provider() -> dict[str, object]:
-            raise RuntimeError("status unavailable")
+            raise RuntimeError("status unavailable SECRET_RESOURCE")
 
         router = TriggerRouter()
         server = SoftwareTriggerAdapter(router, port=0, status_provider=failing_provider)
@@ -176,6 +176,7 @@ class SoftwareTriggerAdapterTests(unittest.TestCase):
             self.assertEqual("error", payload["status"])
             self.assertEqual("worker", payload["error"]["category"])
             self.assertEqual("status_failed", payload["error"]["code"])
+            self.assertNotIn("SECRET_RESOURCE", json.dumps(payload))
             self.assertTrue(payload["run_id"])
         finally:
             server.stop()
@@ -467,7 +468,7 @@ class SoftwareTriggerAdapterTests(unittest.TestCase):
                 def dying_serve(_server, poll_interval=0.5, _mode=mode):  # noqa: ARG001
                     time.sleep(0.2)
                     if _mode == "raise":
-                        raise RuntimeError("injected serve death")
+                        raise RuntimeError("injected serve death SECRET_RESOURCE")
 
                 server = SoftwareTriggerAdapter(TriggerRouter(), port=0)
                 with patch.object(
@@ -489,7 +490,7 @@ class SoftwareTriggerAdapterTests(unittest.TestCase):
                         self.assertFalse(stopper.is_alive())
                 self.assertIsNotNone(server.failure_message)
                 if mode == "raise":
-                    self.assertIn("injected serve death", server.failure_message)
+                    self.assertEqual("RuntimeError", server.failure_message)
                 self._assert_port_rebindable(port)
 
     def test_stop_never_started_and_normal_stop_are_idempotent(self):
@@ -527,7 +528,7 @@ class SoftwareTriggerAdapterTests(unittest.TestCase):
 
         def failing_close(server) -> None:
             captured.append(server)
-            raise OSError("injected close failure")
+            raise OSError("injected close failure SECRET_RESOURCE")
 
         server = SoftwareTriggerAdapter(TriggerRouter(), port=0)
         _, port = server.start()
@@ -536,7 +537,7 @@ class SoftwareTriggerAdapterTests(unittest.TestCase):
                 _SoftwareTriggerHttpServer, "server_close", failing_close
             ):
                 self._stop_bounded(server)
-            self.assertIn("injected close failure", server.failure_message)
+            self.assertEqual("OSError", server.failure_message)
         finally:
             for http_server in captured:
                 original_close(http_server)

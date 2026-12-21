@@ -146,12 +146,21 @@ class _SoftwareTriggerHttpServer(ThreadingHTTPServer):
     def handle_error(self, request, client_address) -> None:  # noqa: ANN001
         # A client that disconnects mid-request is not a control
         # plane failure and must not dump a traceback to stderr.
+        exc = sys.exc_info()[1]
         if isinstance(
-            sys.exc_info()[1],
+            exc,
             (BrokenPipeError, ConnectionResetError, ConnectionAbortedError),
         ):
             return
-        super().handle_error(request, client_address)
+        # Diagnostics record the exception type only; a handler
+        # error message could contain a resource string or path.
+        try:
+            sys.stderr.write(
+                "software trigger request handler failed: "
+                f"{type(exc).__name__}\n"
+            )
+        except Exception:  # noqa: BLE001 - diagnostic only
+            pass
 
 
 class _SoftwareTriggerRequestHandler(BaseHTTPRequestHandler):
@@ -203,7 +212,7 @@ class _SoftwareTriggerRequestHandler(BaseHTTPRequestHandler):
             request_body = self.rfile.read(content_len) if content_len else b""
             payload = request_body.decode("utf-8")
         except (ValueError, UnicodeDecodeError) as exc:
-            error = common_error("validation", "invalid_request", str(exc))
+            error = common_error("validation", "invalid_request", type(exc).__name__)
             if self.path == "/stop":
                 self._send_json(400, adapter._stop_response("error", error=error))
             else:
@@ -231,6 +240,22 @@ class _SoftwareTriggerRequestHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):  # noqa: A003
         return
+
+
+def _diagnostic_text(exc: BaseException) -> str:
+    """Exception evidence for diagnostics: type only.
+
+    Messages from lower layers can contain a VISA resource string,
+    a filesystem path, or user input, so they never enter cleanup
+    or control-plane diagnostics. The one exception is this
+    module's own bounded-phase timeout text, which contains no
+    external data and distinguishes a hang from a raised error.
+    """
+    if isinstance(exc, TimeoutError) and str(exc).startswith(
+        "software trigger server "
+    ):
+        return str(exc)
+    return type(exc).__name__
 
 
 class SoftwareTriggerAdapter:
@@ -285,7 +310,9 @@ class SoftwareTriggerAdapter:
         reported as a success even if acquisition itself completed.
         """
         if self._serve_error is not None:
-            return str(self._serve_error) or type(self._serve_error).__name__
+            # Type only: an exception message could contain a
+            # resource string or filesystem path.
+            return type(self._serve_error).__name__
         if self._serve_exited_unexpectedly:
             return "software trigger server stopped unexpectedly"
         return self._stop_error
@@ -320,8 +347,10 @@ class SoftwareTriggerAdapter:
                 self._thread.join(timeout=0.05)
                 if not self._thread.is_alive():
                     raise RuntimeError(
-                        f"software trigger server stopped during startup: "
-                        f"{self._serve_error}"
+                        "software trigger server stopped during startup: "
+                        f"{type(self._serve_error).__name__}"
+                        if self._serve_error is not None
+                        else "software trigger server stopped during startup"
                     )
             except Exception:
                 # Do not leak the bound socket when the serving thread
@@ -349,7 +378,7 @@ class SoftwareTriggerAdapter:
         try:
             self._call_bounded(server.server_close, "server close")
         except Exception as exc:  # noqa: BLE001 - recorded, cleanup continues
-            return str(exc) or type(exc).__name__
+            return _diagnostic_text(exc)
         return None
 
     def _shutdown_bounded(
@@ -460,7 +489,9 @@ class SoftwareTriggerAdapter:
         return {
             "schema_version": COMMAND_SCHEMA_VERSION, "run_id": self._run_id,
             "status": "error",
-            "error": common_error("worker", "status_failed", str(exc)),
+            "error": common_error(
+                "worker", "status_failed", type(exc).__name__
+            ),
         }
 
     def _status_payload(self) -> dict[str, object]:
@@ -552,7 +583,7 @@ class SoftwareTriggerAdapter:
                     self._shutdown_bounded(server, thread)
                 except Exception as exc:  # noqa: BLE001 - recorded below
                     if self._stop_error is None:
-                        self._stop_error = str(exc) or type(exc).__name__
+                        self._stop_error = _diagnostic_text(exc)
             if server is not None:
                 close_error = self._close_bounded(server)
                 if close_error is not None and self._stop_error is None:

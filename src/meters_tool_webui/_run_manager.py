@@ -740,7 +740,9 @@ class WebRunManager:
                 self._publish_status_locked(handle)
         except Exception as exc:  # pragma: no cover - defensive runtime boundary
             with self._lock:
-                handle.fatal_error = f"{type(exc).__name__}: {exc}"
+                # Type only: the message could contain a resource
+                # string or filesystem path.
+                handle.fatal_error = f"run failed: {type(exc).__name__}"
                 handle.latest_status = handle.fatal_error
                 handle.state = "error"
                 self._publish_status_locked(handle)
