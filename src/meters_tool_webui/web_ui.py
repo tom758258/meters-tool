@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import logging
 from dataclasses import asdict
 from pathlib import Path
@@ -38,6 +39,28 @@ from meters_tool_webui._web_payloads import parse_software_trigger_payload
 
 
 APP_JS_CACHEBUSTER_TOKEN = "__METERS_TOOL_APP_JS_CACHEBUSTER__"
+
+
+def _json_safe(value: Any) -> Any:
+    """Make a validation-error detail JSON-serializable.
+
+    Request values such as 1e400 parse to infinity; echoing them in
+    the 422 detail would make the error response itself fail to
+    serialize and surface as a 500 instead.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, (str, int, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def _validation_error_detail(exc: ValidationError) -> Any:
+    return _json_safe(json.loads(exc.json()))
 
 
 class _NoStoreStaticFiles(StaticFiles):
@@ -116,7 +139,7 @@ def create_app(
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise HTTPException(status_code=400, detail=f"malformed JSON: {exc}") from exc
         except ValidationError as exc:
-            raise HTTPException(status_code=422, detail=json.loads(exc.json())) from exc
+            raise HTTPException(status_code=422, detail=_validation_error_detail(exc)) from exc
         except WebRunError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         except Exception as exc:
@@ -133,7 +156,7 @@ def create_app(
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise HTTPException(status_code=400, detail=f"malformed JSON: {exc}") from exc
         except ValidationError as exc:
-            raise HTTPException(status_code=422, detail=json.loads(exc.json())) from exc
+            raise HTTPException(status_code=422, detail=_validation_error_detail(exc)) from exc
         except WebRunError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         except Exception as exc:

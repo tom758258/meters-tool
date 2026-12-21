@@ -248,6 +248,9 @@ def test_render_page_rejects_missing_duplicate_and_unknown_placeholders() -> Non
         " ".join(generator.REQUIRED_PLACEHOLDERS[:-1]),
         " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{HELP_TITLE}}",
         " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{HELP_UNKNOWN}}",
+        " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{HELP_CONTENT2}}",
+        " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{help_content}}",
+        " ".join(generator.REQUIRED_PLACEHOLDERS) + " {{ HELP_CONTENT }}",
     ]
     for template in templates:
         try:
@@ -291,3 +294,17 @@ def test_generate_bundle_failure_leaves_output_untouched(tmp_path: Path) -> None
         raise AssertionError("expected generation to fail")
     assert sentinel.read_text(encoding="utf-8") == "previous good page"
     assert {item.name for item in output_dir.iterdir()} == {"cli.html"}
+
+
+def test_rewrite_help_links_only_rewrites_anchor_href() -> None:
+    generator = load_generator_module()
+    rendered = (
+        '<p><a href="../core/supported-models.md#models">models</a> '
+        '<code>href="../core/supported-models.md"</code></p>'
+        "<pre><code>&lt;a href=\"../core/supported-models.zh-TW.md\"&gt;"
+        "</code></pre>"
+    )
+    rewritten = generator.rewrite_help_links(rendered)
+    assert '<a href="supported-models.html#models">' in rewritten
+    assert '<code>href="../core/supported-models.md"</code>' in rewritten
+    assert "../core/supported-models.zh-TW.md" in rewritten

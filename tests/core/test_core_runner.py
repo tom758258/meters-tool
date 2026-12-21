@@ -551,6 +551,81 @@ class CoreRunnerTests(unittest.TestCase):
                 self.assertEqual(sorted(positions), positions)
                 self.assertNotIn("server_stop", operations)
 
+    def test_control_thread_start_failure_reports_startup_failure(self):
+        # Bind succeeds but the serving thread cannot start: same
+        # structured startup failure as an occupied port, with cleanup.
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._dependencies(operations)
+
+        class ThreadStartFailingServer:
+            def start(self):
+                raise RuntimeError("can't start new thread")
+
+            def stop(self):  # pragma: no cover - never started
+                operations.append("server_stop")
+
+        deps = replace(
+            deps, server_factory=lambda *a, **k: ThreadStartFailingServer()
+        )
+        result = run_start_session(
+            make_start_request(sw_trigger_port=8765, csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("startup_error", result.reason)
+        self.assertEqual([], sink.by_type("ready"))
+        errors = sink.by_type("error")
+        summaries = sink.by_type("summary")
+        self.assertEqual(1, len(errors))
+        self.assertEqual(1, len(summaries))
+        self.assertEqual(errors[0].run_id, summaries[0].run_id)
+        self.assertEqual("startup_failed", errors[0].fields["code"])
+        self.assertFalse(summaries[0].fields["ok"])
+        cleanup_order = [
+            "release_to_local",
+            "close",
+            "cleanup_release_to_local",
+            "controls_uninstall",
+        ]
+        positions = [operations.index(step) for step in cleanup_order]
+        self.assertEqual(sorted(positions), positions)
+
+    def test_worker_thread_start_failure_reports_startup_failure(self):
+        operations: list[str] = []
+        sink = RecordingEventSink()
+        deps = self._dependencies(operations)
+
+        def failing_thread_factory(*args, **kwargs):
+            raise RuntimeError("can't start new thread")
+
+        deps = replace(deps, thread_factory=failing_thread_factory)
+        result = run_start_session(
+            make_start_request(csv_enabled=False),
+            "immediate",
+            get_default_instrument_profile(),
+            sink,
+            RecordingControls(operations),
+            run_id="run-123",
+            dependencies=deps,
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual("startup_error", result.reason)
+        errors = sink.by_type("error")
+        summaries = sink.by_type("summary")
+        self.assertEqual(1, len(errors))
+        self.assertEqual(1, len(summaries))
+        self.assertEqual(errors[0].run_id, summaries[0].run_id)
+        self.assertEqual("startup_failed", errors[0].fields["code"])
+        self.assertFalse(summaries[0].fields["ok"])
+        self.assertIn("release_to_local", operations)
+        self.assertIn("server_stop", operations)
+
     def test_output_failure_before_startup_skips_connect_and_measurement(self):
         operations: list[str] = []
         sink = OutputFailingEventSink()

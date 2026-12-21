@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import select
 import sys
 import threading
 from datetime import datetime, timezone
@@ -115,6 +116,8 @@ class CliEventEmitter:
         self._output_failed = False
         self._output_failure_message: str | None = None
         self._output_failure_callback = None
+        self._monitor_stop: threading.Event | None = None
+        self._monitor_thread: threading.Thread | None = None
 
     @property
     def output_format(self) -> str:
@@ -134,11 +137,86 @@ class CliEventEmitter:
         with self._lock:
             self._output_failure_callback = callback
             already_failed = self._output_failed
-        if callback is not None and already_failed:
+        if callback is None:
+            self._stop_output_monitor()
+        elif already_failed:
+            callback()
+        elif self._print is print:
+            self._start_output_monitor()
+
+    def _mark_output_failed(self, detail: str) -> None:
+        with self._lock:
+            if self._output_failed:
+                return
+            self._output_failed = True
+            self._output_failure_message = f"stdout output failed: {detail}"
+            callback = self._output_failure_callback
+            self._redirect_stdout_to_devnull()
+        if callback is not None:
             callback()
 
+    def _start_output_monitor(self) -> None:
+        # Acquisition can wait indefinitely for a trigger without
+        # writing anything, so a stdout pipe that closes during the
+        # wait would otherwise go undetected until the next write.
+        # Poll the descriptor (and probe with a zero-byte write for
+        # full-device errors) so the stop callback fires promptly.
+        self._stop_output_monitor()
+        stop = threading.Event()
+        thread = threading.Thread(
+            target=self._monitor_output,
+            args=(stop,),
+            name="meters-stdout-monitor",
+            daemon=True,
+        )
+        self._monitor_stop = stop
+        self._monitor_thread = thread
+        thread.start()
+
+    def _stop_output_monitor(self) -> None:
+        stop, thread = self._monitor_stop, self._monitor_thread
+        self._monitor_stop = None
+        self._monitor_thread = None
+        if stop is not None:
+            stop.set()
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
+
+    def _monitor_output(self, stop: threading.Event) -> None:
+        try:
+            fd = sys.stdout.fileno()
+        except (OSError, ValueError):
+            return
+        poller = None
+        if hasattr(select, "poll"):
+            try:
+                poller = select.poll()
+                poller.register(fd, select.POLLOUT)
+            except (OSError, ValueError):
+                poller = None
+        while not stop.wait(0.2):
+            if self.output_failed:
+                return
+            if poller is not None:
+                try:
+                    events = poller.poll(0)
+                except (OSError, ValueError):
+                    poller = None
+                    events = []
+                if any(
+                    mask & (select.POLLERR | select.POLLHUP | select.POLLNVAL)
+                    for _fd, mask in events
+                ):
+                    self._mark_output_failed("[Errno 32] Broken pipe")
+                    return
+            try:
+                os.write(fd, b"")
+            except OSError as exc:
+                if is_output_pipe_error(exc):
+                    self._mark_output_failed(str(exc).strip() or "Broken pipe")
+                return
+
     def _write_stdout(self, text: str) -> bool:
-        callback = None
         with self._lock:
             if self._output_failed:
                 return False
@@ -149,15 +227,10 @@ class CliEventEmitter:
             except OSError as exc:
                 if not is_output_pipe_error(exc):
                     raise
-                self._output_failed = True
                 detail = str(exc).strip() or "Broken pipe"
-                self._output_failure_message = f"stdout output failed: {detail}"
-                callback = self._output_failure_callback
-                self._redirect_stdout_to_devnull()
             else:
                 return True
-        if callback is not None:
-            callback()
+        self._mark_output_failed(detail)
         return False
 
     def _redirect_stdout_to_devnull(self) -> None:

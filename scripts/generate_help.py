@@ -47,12 +47,7 @@ REQUIRED_PLACEHOLDERS = (
     "{{HELP_CONTENT}}",
 )
 
-_PLACEHOLDER_RE = re.compile(r"\{\{HELP_[A-Z_]+\}\}")
-
-HELP_LINK_REWRITES = (
-    ('href="../core/supported-models.zh-TW.md', 'href="supported-models.zh-TW.html'),
-    ('href="../core/supported-models.md', 'href="supported-models.html'),
-)
+_PLACEHOLDER_RE = re.compile(r"\{\{\s*[A-Za-z0-9_]+\s*\}\}")
 
 # Raw HTML in a Help source is rejected (fail closed) except an explicit
 # anchor carrying only id and/or name attributes, in either order and with
@@ -217,10 +212,18 @@ def render_markdown(markdown_text: str, source_name: str = "Help source") -> str
     return rendered
 
 
+_HELP_LINK_REWRITE_RE = re.compile(
+    r'(<a\b[^>]*?\bhref=")../core/(supported-models(?:\.zh-TW)?)\.md'
+)
+
+
 def rewrite_help_links(rendered_html: str) -> str:
-    for source_href, target_href in HELP_LINK_REWRITES:
-        rendered_html = rendered_html.replace(source_href, target_href)
-    return rendered_html
+    # Rewrite only actual anchor href attributes; the same text inside
+    # a code span or fenced example is literal document content and
+    # must be preserved exactly.
+    return _HELP_LINK_REWRITE_RE.sub(
+        lambda match: f"{match.group(1)}{match.group(2)}.html", rendered_html
+    )
 
 
 def render_page(

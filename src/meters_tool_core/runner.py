@@ -264,12 +264,14 @@ def _run_start_session(
                 status_provider=worker_status,
                 run_id=active_run_id,
             )
-        except OSError as exc:
+        except Exception as exc:
             # A fixed control port that cannot be bound (for example it is
-            # already in use) is a startup failure: report error + failed
-            # summary with the same run_id, never emit ready/active/ended,
-            # do not start measurement, and let the finally block clean up
-            # the connected instrument. The requested port is not changed.
+            # already in use), or a serving thread that cannot start after
+            # a successful bind, is a startup failure: report error +
+            # failed summary with the same run_id, never emit
+            # ready/active/ended, do not start measurement, and let the
+            # finally block clean up the connected instrument. The
+            # requested port is not changed.
             runtime_fatal_error = (
                 "failed to start software trigger server on port "
                 f"{request.sw_trigger_port}: {exc}"
@@ -303,12 +305,25 @@ def _run_start_session(
             except Exception as exc:
                 runtime_fatal_error = str(exc)
 
-        worker = deps.thread_factory(
-            target=run_worker,
-            kwargs={},
-            daemon=True,
-        )
-        worker.start()
+        try:
+            worker = deps.thread_factory(
+                target=run_worker,
+                kwargs={},
+                daemon=True,
+            )
+            worker.start()
+        except Exception as exc:
+            # Same startup-failure contract as the control plane: a
+            # worker thread that cannot start reports error + failed
+            # summary instead of a traceback, and the finally block
+            # stops the control plane and cleans up the instrument.
+            worker = None
+            runtime_fatal_error = f"failed to start measurement worker: {exc}"
+            emit_error(f"error: {runtime_fatal_error}", code="startup_failed")
+            emit_summary()
+            return result(
+                ok=False, reason="startup_error", control=control_handle
+            )
         try:
             while worker.is_alive() and not stop_controller.stop:
                 drain_stop_messages()

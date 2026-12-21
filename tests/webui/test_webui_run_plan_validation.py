@@ -160,6 +160,25 @@ class WebUiRunPlanValidationTests(unittest.TestCase):
                 self.assertEqual(422, response.status_code)
         self.assertFalse(csv_path.exists())
 
+    def test_plan_and_runs_reject_non_finite_unknown_field_values(self):
+        # 1e400 is valid JSON that parses to infinity; echoing it in
+        # the 422 detail must not turn the response into a 500.
+        client, csv_path = make_api_client(self)
+        for path in ("/api/plan", "/api/runs"):
+            for body in (
+                '{"unknown_field": 1e400}',
+                '{"unknown_field": {"nested": -1e400}}',
+                '{"max_samples": 1e400}',
+            ):
+                with self.subTest(path=path, body=body):
+                    response = client.post(
+                        path,
+                        content=body,
+                        headers={"content-type": "application/json"},
+                    )
+                    self.assertEqual(422, response.status_code)
+        self.assertFalse(csv_path.exists())
+
     def test_runs_rejects_model_mode_camel_case_with_dedicated_message(self):
         client, csv_path = make_api_client(self)
         response = client.post(

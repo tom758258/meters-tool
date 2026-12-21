@@ -602,3 +602,67 @@ def test_both_pipes_closed_mid_run_stops_and_cleans_up(tmp_path: Path):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", ready_port))
+
+
+def test_stdout_closed_while_waiting_trigger_stops_and_cleans_up(tmp_path: Path):
+    # No output is written while waiting for a software trigger, so
+    # pipe closure must be detected without waiting for the next
+    # write, and without any trigger or stop request.
+    csv_path = tmp_path / "samples.csv"
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "meters_tool_cli",
+            "start-trigger-record",
+            "--resource",
+            "SIM::34461A",
+            "--simulate",
+            "--measurement",
+            "voltage-dc",
+            "--sw-trigger-port",
+            "0",
+            "--csv",
+            str(csv_path),
+            "--trigger-mode",
+            "software",
+            "--status-format",
+            "jsonl",
+        ],
+        cwd=REPO_ROOT,
+        env=subprocess_env(),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert process.stdout is not None
+    assert process.stderr is not None
+    ready_port = None
+    try:
+        deadline = time.monotonic() + 10.0
+        waiting = False
+        while time.monotonic() < deadline and not waiting:
+            line = process.stdout.readline()
+            if not line:
+                break
+            payload = json.loads(line)
+            if payload.get("event") == "ready":
+                ready_port = payload["port"]
+            if "waiting trigger" in str(payload.get("message", "")):
+                waiting = True
+        assert ready_port is not None
+        assert waiting
+        process.stdout.close()
+        returncode = process.wait(timeout=15)
+        stderr = process.stderr.read()
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+    assert returncode == 3, stderr
+    assert "stdout output failed" in stderr
+    assert "Traceback" not in stderr
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", ready_port))
