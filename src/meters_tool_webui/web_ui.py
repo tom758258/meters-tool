@@ -135,7 +135,7 @@ def create_app(
         except RunAlreadyActive as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            raise HTTPException(status_code=503, detail=type(exc).__name__) from exc
 
     @app.post("/api/runs")
     async def api_start_run(request: Request) -> dict[str, Any]:
@@ -156,7 +156,7 @@ def create_app(
         except WebRunError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            raise HTTPException(status_code=500, detail=type(exc).__name__) from exc
 
     @app.post("/api/plan")
     async def api_plan(request: Request) -> dict[str, Any]:
@@ -173,7 +173,7 @@ def create_app(
         except WebRunError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            raise HTTPException(status_code=500, detail=type(exc).__name__) from exc
 
     @app.post("/api/diagnostics/error-queue", response_model=None)
     def api_error_queue(request: ErrorQueueRequest) -> dict[str, Any] | JSONResponse:
