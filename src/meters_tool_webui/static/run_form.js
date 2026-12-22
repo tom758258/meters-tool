@@ -208,7 +208,7 @@ function customAcquisitionFeatureValue() {
 export function updateStartButtonUi(active = startRunButton.dataset.runActive === "true") {
   const availability = productLiveAvailability();
   startRunButton.dataset.runActive = String(active);
-  startRunButton.disabled = active
+  startRunButton.disabled = active || startRunButton.dataset.scanPending === "true"
     || startRunButton.dataset.executionPending === "true" || !availability.available;
   startRunButton.title = availability.available ? "" : bindTranslation(
     startRunButton, "data-i18n-title", availability.reasonKey
