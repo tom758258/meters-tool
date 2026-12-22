@@ -255,6 +255,8 @@ resources = [
   { resource: "USB0::LIST-UNKNOWN", live: true, status: "live", detail: "Other,Unknown,REDACTED,1.0", instrument_model: null, instrument_model_id: null },
 ];
 await scan();
+assert.equal(element("#resource").value, "USB0::EDIT-DURING-INITIAL-LOAD");
+assert.equal(element("#resource-select").value, "");
 const listOptions = () => element("#resource-select").options;
 const labelFor = (name) => listOptions().find((entry) => entry.value === name)?.textContent;
 assert.equal(listOptions().length, 4, "all responding models remain in the scan list");
@@ -267,6 +269,19 @@ assert.equal(labelFor("USB0::LIST-SUPPORTED").includes(t("resource.support.suppo
 assert.equal(labelFor("USB0::LIST-UNKNOWN").includes(t("resource.support.unsupported_model")), true);
 assert.equal(calls.length, scanCallCount, "changing language does not re-scan");
 element("#locale-toggle").click();
+
+await selectResource("USB0::LIST-SUPPORTED");
+resources.reverse();
+const beforeRescan = calls.length;
+await scan();
+assert.equal(calls.length, beforeRescan + 1);
+assert.equal(element("#resource").value, "USB0::LIST-SUPPORTED");
+resources = [resources[0]];
+await scan();
+assert.equal(element("#resource").value, "");
+typeResource("TCPIP0::MANUAL");
+await scan();
+assert.equal(element("#resource").value, "TCPIP0::MANUAL");
 
 for (const [model, transport, library, allowed] of [
   ["34461A", "USB", "", true], ["34461A", "TCPIP", "", true],
@@ -1567,6 +1582,9 @@ const pyScan = scan();
 finishScan(response({ resources: [{ resource: "TCPIP0::fake::inst0::INSTR", instrument_model: "34461A" }] }));
 await pyScan;
 assert.match(calls.findLast((call) => call.path.includes("/api/resources")).path, /visa_library=%40py/);
+assert.equal(element("#resource").value, "");
+element("#resource-select").value = "TCPIP0::fake::inst0::INSTR";
+await element("#resource-select").listeners.get("change")();
 assert.equal(element("#resource").value, "TCPIP0::fake::inst0::INSTR");
 assert.equal(element("#measurement").options[0].disabled, false);
 element("#supported-devices-toggle").listeners.get("click")({ stopPropagation() {} });

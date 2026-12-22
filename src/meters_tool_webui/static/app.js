@@ -453,15 +453,20 @@ async function refreshResources() {
     throw error;
   }
   if (revision !== scanRevision || currentExecutionMode !== "real") return;
+  const selected = resourceSelect.value;
+  const previous = scanMetadataByResource.get(selected);
   scanMetadataByResource = new Map(
     result.resources.map((item) => [item.resource, item])
   );
   resourceScanCompleted = true;
-  renderScannedResourceOptions();
-  if (!resourceInput.value && result.resources.length > 0) {
-    await applyScannedResource(result.resources[0].resource);
+  const current = scanMetadataByResource.get(selected);
+  if (selected && (!current || current.instrument_model !== previous?.instrument_model
+      || current.detail !== previous?.detail)) {
+    invalidateCapabilities();
+    resourceSelect.value = "";
+    resourceInput.value = "";
   }
-  if (revision !== scanRevision) return;
+  renderScannedResourceOptions();
   updateFeatureAvailability(scanMetadataByResource.get(resourceInput.value.trim())?.instrument_model);
   updateDeviceResourceSummary();
   appendTranslatedStatusLog("resource.scan_result_count", {
@@ -523,6 +528,7 @@ refreshResourcesButton.addEventListener("click", async () => {
 });
 
 resourceSelect.addEventListener("change", async () => {
+  scanRevision += 1;
   if (resourceSelect.value) {
     try {
       await applyScannedResource(resourceSelect.value);
@@ -530,14 +536,15 @@ resourceSelect.addEventListener("change", async () => {
       appendBrowserError(error);
     }
   } else {
+    resourceInput.value = "";
+    updateFeatureAvailability();
     updateDeviceResourceSummary();
   }
 });
 
 resourceInput.addEventListener("input", () => {
   scanRevision += 1;
-  resourceSelect.value = scanMetadataByResource.has(resourceInput.value.trim())
-    ? resourceInput.value.trim() : "";
+  resourceSelect.value = "";
   updateDeviceResourceSummary();
   updateFeatureAvailability(scanMetadataByResource.get(resourceInput.value.trim())?.instrument_model);
 });
