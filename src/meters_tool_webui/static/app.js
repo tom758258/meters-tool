@@ -148,7 +148,8 @@ function updateRangeAndLiveChartScale(notice = "") {
 }
 
 let scanMetadataByResource = new Map();
-let resourceScanCompleted = false;
+let scanStatus = "initial";
+let selectedScanResource = "";
 let currentExecutionMode = "real";
 let executionRequestPending = false;
 let pendingResourceScans = 0;
@@ -240,16 +241,12 @@ function updateExecutionModePresentation() {
   const noHardware = currentExecutionMode !== "real";
   visaLibrarySelect.disabled = executionRequestPending || isRunActive();
   startRunButton.dataset.executionPending = String(executionRequestPending);
-  updateStartButtonUi(isRunActive());
   updateErrorQueueButtonAvailability();
   for (const input of executionModeInputs) {
     input.disabled = executionRequestPending || isRunActive();
   }
-  resourceInput.disabled = noHardware;
   resourceInput.required = !noHardware;
-  resourceSelect.disabled = noHardware;
-  refreshResourcesButton.dataset.executionDisabled = String(noHardware);
-  refreshResourcesButton.disabled = noHardware || executionRequestPending || isRunActive();
+  updateScanControls();
   deviceResourceToggleButton.disabled = noHardware;
   if (noHardware) {
     deviceResourceBody.classList.add("is-hidden");
@@ -322,12 +319,25 @@ function scannedResourceSupportLabel(item) {
   return t(`resource.support.${status}`);
 }
 
+function updateScanControls() {
+  const disabled = currentExecutionMode !== "real" || pendingResourceScans > 0;
+  startRunButton.dataset.scanPending = String(currentExecutionMode === "real" && pendingResourceScans > 0);
+  updateStartButtonUi(isRunActive());
+  resourceInput.disabled = disabled;
+  resourceSelect.disabled = disabled || scanStatus !== "results";
+  refreshResourcesButton.dataset.executionDisabled = String(disabled);
+  refreshResourcesButton.disabled = disabled || executionRequestPending || isRunActive();
+}
+
+function scanPrompt() {
+  if (pendingResourceScans) return "resource.scanning";
+  if (scanStatus === "failed") return "resource.scan_failed";
+  if (scanStatus === "empty") return "resource.no_live_resources";
+  return scanStatus === "results" ? "resource.select_live" : "resource.scan_to_load";
+}
+
 function liveResourceSummary() {
-  if (!resourceSelect.value) {
-    return resourceScanCompleted
-      ? t("resource.no_live_resources")
-      : t("resource.not_scanned");
-  }
+  if (!resourceSelect.value) return t(scanPrompt());
   const metadata = scanMetadataByResource.get(resourceSelect.value);
   const model = metadata?.instrument_model;
   const availability = model
@@ -390,16 +400,11 @@ async function applyScannedResource(resource) {
 }
 
 function renderScannedResourceOptions() {
-  const previousResource = resourceSelect.value;
-  const resources = [...scanMetadataByResource.values()];
+  const resources = scanStatus === "results" && !pendingResourceScans
+    ? [...scanMetadataByResource.values()] : [];
   const placeholder = document.createElement("option");
   placeholder.value = "";
-  setTranslatedText(
-    placeholder,
-    !resourceScanCompleted
-      ? "resource.not_scanned"
-      : resources.length ? "resource.select_live" : "resource.no_live_resources"
-  );
+  setTranslatedText(placeholder, scanPrompt());
   resourceSelect.replaceChildren(
     placeholder,
     ...resources.map((item) => {
@@ -423,9 +428,8 @@ function renderScannedResourceOptions() {
       return option;
     })
   );
-  if (resources.some((item) => item.resource === previousResource)) {
-    resourceSelect.value = previousResource;
-  }
+  resourceSelect.value = resources.length ? selectedScanResource : "";
+  updateScanControls();
 }
 
 function updateSupportedDevices(capabilities) {
@@ -450,25 +454,24 @@ async function refreshResources() {
     result = await api(`/api/resources?verify=true&live_only=true${query}`);
   } catch (error) {
     if (revision !== scanRevision) return;
+    scanStatus = "failed";
     throw error;
   }
   if (revision !== scanRevision || currentExecutionMode !== "real") return;
-  const selected = resourceSelect.value;
+  const selected = selectedScanResource;
   const previous = scanMetadataByResource.get(selected);
   scanMetadataByResource = new Map(
     result.resources.map((item) => [item.resource, item])
   );
-  resourceScanCompleted = true;
+  scanStatus = scanMetadataByResource.size ? "results" : "empty";
   const current = scanMetadataByResource.get(selected);
   if (selected && (!current || current.instrument_model !== previous?.instrument_model
       || current.detail !== previous?.detail)) {
     invalidateCapabilities();
-    resourceSelect.value = "";
+    selectedScanResource = "";
     resourceInput.value = "";
   }
-  renderScannedResourceOptions();
   updateFeatureAvailability(scanMetadataByResource.get(resourceInput.value.trim())?.instrument_model);
-  updateDeviceResourceSummary();
   appendTranslatedStatusLog("resource.scan_result_count", {
     count: result.resources.length,
   });
@@ -483,7 +486,8 @@ visaLibrarySelect.addEventListener("change", async () => {
   scanRevision += 1;
   invalidateCapabilities();
   scanMetadataByResource.clear();
-  resourceScanCompleted = false;
+  scanStatus = "initial";
+  selectedScanResource = "";
   resourceInput.value = "";
   realResourceValue = "";
   renderScannedResourceOptions();
@@ -515,7 +519,9 @@ refreshResourcesButton.addEventListener("click", async () => {
     appendTranslatedStatusLog("status.active_run_scan_blocked");
     return;
   }
+  if (pendingResourceScans) return;
   pendingResourceScans += 1;
+  refreshResourcesPresentation();
   updateErrorQueueButtonAvailability();
   try {
     await refreshResources();
@@ -523,12 +529,14 @@ refreshResourcesButton.addEventListener("click", async () => {
     appendBrowserError(error);
   } finally {
     pendingResourceScans -= 1;
+    refreshResourcesPresentation();
     updateErrorQueueButtonAvailability();
   }
 });
 
 resourceSelect.addEventListener("change", async () => {
   scanRevision += 1;
+  selectedScanResource = resourceSelect.value;
   if (resourceSelect.value) {
     try {
       await applyScannedResource(resourceSelect.value);
@@ -544,6 +552,7 @@ resourceSelect.addEventListener("change", async () => {
 
 resourceInput.addEventListener("input", () => {
   scanRevision += 1;
+  selectedScanResource = "";
   resourceSelect.value = "";
   updateDeviceResourceSummary();
   updateFeatureAvailability(scanMetadataByResource.get(resourceInput.value.trim())?.instrument_model);
@@ -784,6 +793,7 @@ readErrorQueueButton?.addEventListener("click", async () => {
 });
 
 startRunButton.addEventListener("click", async () => {
+  if (currentExecutionMode === "real" && pendingResourceScans) return;
   if (executionRequestPending || isRunActive()) {
     appendTranslatedStatusLog("status.active_run_start_blocked");
     return;
